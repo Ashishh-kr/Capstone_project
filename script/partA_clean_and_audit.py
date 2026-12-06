@@ -2,6 +2,11 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from src.cleaning import clean_orders, flag_outlier, impute_train_test
 import numpy as np
+from scipy.stats import shapiro
+from scipy.stats import mannwhitneyu
+from scipy.stats import kruskal
+from scipy.stats import chi2_contingency
+from scipy.stats import t
 
 df = pd.read_csv("data/orders.csv",keep_default_na=False,na_values=[""])
 cleaned_df = clean_orders(df)
@@ -205,3 +210,87 @@ print("Latest order date:", pd.to_datetime(
     dayfirst=True,
     errors="coerce"
 ).max())
+
+clear_sample = train_imputed.loc[
+    train_imputed["weather"] == "clear",
+    "delivery_time_min"
+].sample(n=500, random_state=7)
+
+rain_sample = train_imputed.loc[
+    train_imputed["weather"] == "rain",
+    "delivery_time_min"
+].sample(n=500, random_state=7)
+
+clear_stat, clear_p = shapiro(clear_sample)
+rain_stat, rain_p = shapiro(rain_sample)
+
+print("W statistic:", clear_stat)
+print("p-value:", clear_p)
+
+print("W statistic:", rain_stat)
+print("p-value:", rain_p)
+
+u_stat, mw_p = mannwhitneyu(
+    clear_sample,
+    rain_sample,
+    alternative="two-sided"
+)
+
+print("Mann-Whitney U statistic:", u_stat)
+print("p-value:", mw_p)
+
+city_groups = [
+    group["delivery_time_min"] for city, group in train_imputed.groupby("city")
+]
+
+h_stats, kw_p = kruskal(*city_groups)
+print("Kruskal-Wallis H statistic:", h_stats)
+print("p-value:", kw_p)
+
+observed = pd.crosstab(
+    train_imputed["payment_mode"],
+    train_imputed["cancelled"]
+)
+
+chi2, p_value, dof, expected = chi2_contingency(observed)
+
+expected_df = pd.DataFrame(
+    expected,
+    index=observed.index,
+    columns=observed.columns
+)
+
+print("Expected frequencies:")
+print(expected_df.round(2))
+
+print("Chi-square statistic:", chi2)
+print("p-value:", p_value)
+print("Degrees of freedom:", dof)
+
+delivery = train_imputed["delivery_time_min"]
+
+mean_delivery = delivery.mean()
+std_delivery = delivery.std()
+n = len(delivery)
+
+confidence = 0.95
+alpha = 1 - confidence
+
+critical_value = t.ppf(1 - alpha/2, df=n-1)
+
+margin_error = critical_value * (std_delivery / (n ** 0.5))
+
+lower = mean_delivery - margin_error
+upper = mean_delivery + margin_error
+
+print("Mean:", mean_delivery)
+print("95% Confidence Interval:", lower, upper)
+
+assert len(clear_sample) == 500
+assert len(rain_sample) == 500
+
+assert mw_p < 0.05
+assert kw_p > 0.05
+assert p_value < 0.05
+
+assert lower < mean_delivery < upper
