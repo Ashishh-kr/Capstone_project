@@ -10,6 +10,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import (OneHotEncoder,StandardScaler,FunctionTransformer)
 from sklearn.impute import SimpleImputer
 
+from sklearn.linear_model import LinearRegression
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.model_selection import KFold, cross_val_score
+
+from sklearn.linear_model import Ridge, Lasso, ElasticNet
+from sklearn.model_selection import GridSearchCV
+
 train = pd.read_csv("data/train_imputed.csv")
 test = pd.read_csv("data/test_imputed.csv")
 
@@ -162,3 +169,286 @@ rank = np.linalg.matrix_rank(design_matrix)
 print("\nDesign matrix shape:", design_matrix.shape)
 print("Design matrix rank:", rank)
 print("Expected full rank:", X_train_dense.shape[1] + 1)
+
+
+# ==========================================
+# TASK 3: LINEAR AND DISTANCE-BASED MODELS
+# ==========================================
+
+# 1. Five-fold cross-validation
+cv = KFold(
+    n_splits=5,
+    shuffle=True,
+    random_state=42
+)
+
+# 2. Linear Regression pipeline
+linear_pipeline = Pipeline(steps=[
+    ("features", feature_builder),
+    ("preprocessor", preprocessor),
+    ("model", LinearRegression())
+])
+
+# 3. Evaluate Linear Regression
+linear_scores = cross_val_score(
+    linear_pipeline,
+    x_train_raw,
+    y_train,
+    cv=cv,
+    scoring="neg_root_mean_squared_error"
+)
+
+linear_rmse = -linear_scores
+
+print("\nLinear Regression CV RMSE:")
+print("Fold scores:", linear_rmse)
+print("Mean CV RMSE:", linear_rmse.mean())
+
+
+# 4. Evaluate KNN for odd k values from 3 to 31
+knn_results = []
+
+for k in range(3, 32, 2):
+
+    knn_pipeline = Pipeline(steps=[
+        ("features", feature_builder),
+        ("preprocessor", preprocessor),
+        ("model", KNeighborsRegressor(n_neighbors=k))
+    ])
+
+    scores = cross_val_score(
+        knn_pipeline,
+        x_train_raw,
+        y_train,
+        cv=cv,
+        scoring="neg_root_mean_squared_error"
+    )
+
+    rmse_scores = -scores
+
+    knn_results.append({
+        "k": k,
+        "mean_cv_rmse": rmse_scores.mean(),
+        "std_cv_rmse": rmse_scores.std()
+    })
+
+
+# 5. Create comparison table
+knn_results_df = pd.DataFrame(knn_results)
+
+print("\nKNN Cross-Validation Results:")
+print(knn_results_df.to_string(index=False))
+
+
+# 6. Identify best KNN value
+best_knn_row = knn_results_df.loc[
+    knn_results_df["mean_cv_rmse"].idxmin()
+]
+
+print("\nBest KNN k:", int(best_knn_row["k"]))
+print("Best KNN Mean CV RMSE:", best_knn_row["mean_cv_rmse"])
+
+
+# 7. Compare Linear Regression and best KNN
+comparison_df = pd.DataFrame([
+    {
+        "model": "Linear Regression",
+        "mean_cv_rmse": linear_rmse.mean()
+    },
+    {
+        "model": f"KNN (k={int(best_knn_row['k'])})",
+        "mean_cv_rmse": best_knn_row["mean_cv_rmse"]
+    }
+])
+
+print("\nFinal Model Comparison:")
+print(comparison_df.to_string(index=False))
+
+
+# 8. Fit Linear Regression on full training data
+linear_pipeline.fit(x_train_raw, y_train)
+
+# 9. Extract feature names and coefficients
+feature_names = (
+    linear_pipeline
+    .named_steps["preprocessor"]
+    .get_feature_names_out()
+)
+
+coefficients = (
+    linear_pipeline
+    .named_steps["model"]
+    .coef_
+)
+
+coefficient_df = pd.DataFrame({
+    "feature": feature_names,
+    "coefficient": coefficients
+})
+
+coefficient_df["abs_coefficient"] = (
+    coefficient_df["coefficient"].abs()
+)
+
+# 10. Three largest coefficients by absolute magnitude
+top_three = coefficient_df.nlargest(
+    3, "abs_coefficient"
+)
+
+print("\nThree Largest Linear Regression Coefficients:")
+print(
+    top_three[
+        ["feature", "coefficient"]
+    ].to_string(index=False)
+)
+
+
+# 11. Interpret one-hot weather dummy
+weather_encoder = (
+    linear_pipeline
+    .named_steps["preprocessor"]
+    .named_transformers_["cat"]
+    .named_steps["onehot"]
+)
+
+weather_categories = weather_encoder.categories_[
+    categorical_features.index("weather")
+]
+
+weather_baseline = weather_categories[0]
+
+weather_dummy = coefficient_df[
+    coefficient_df["feature"].str.endswith("weather_rain")
+]
+
+print("\nWeather baseline category:", weather_baseline)
+
+if not weather_dummy.empty:
+    print("Weather rain dummy coefficient:")
+    print(weather_dummy[["feature", "coefficient"]].to_string(index=False))
+else:
+    print("Weather rain dummy was not found.")
+
+
+
+# ==========================================
+# TASK 4: REGULARISATION
+# ==========================================
+
+# 1. Define logarithmic alpha grid
+alpha_grid = np.logspace(-3, 2, 10)
+
+print("\nAlpha values tested:")
+print(alpha_grid)
+
+
+# 2. Define regularisation models
+regularisation_models = {
+    "Ridge": Ridge(),
+
+    "Lasso": Lasso(
+        max_iter=20000
+    ),
+
+    "ElasticNet": ElasticNet(
+        max_iter=20000
+    )
+}
+
+
+# 3. Store results
+regularisation_results = {}
+regularisation_summary = []
+
+
+# 4. Perform cross-validation for each model
+for model_name, model in regularisation_models.items():
+
+    model_pipeline = Pipeline(steps=[
+        ("features", feature_builder),
+        ("preprocessor", preprocessor),
+        ("model", model)
+    ])
+
+    grid_search = GridSearchCV(
+        estimator=model_pipeline,
+        param_grid={
+            "model__alpha": alpha_grid
+        },
+        scoring="neg_root_mean_squared_error",
+        cv=cv,
+        refit=True,
+        n_jobs=1
+    )
+
+    grid_search.fit(x_train_raw, y_train)
+
+    best_rmse = -grid_search.best_score_
+
+    regularisation_results[model_name] = grid_search.best_estimator_
+
+    regularisation_summary.append({
+        "model": model_name,
+        "best_alpha": grid_search.best_params_["model__alpha"],
+        "mean_cv_rmse": best_rmse
+    })
+
+    print(f"\n{model_name} Results:")
+    print("Best alpha:", grid_search.best_params_["model__alpha"])
+    print("Best CV RMSE:", best_rmse)
+
+
+# 5. Compare all regularisation models
+regularisation_df = pd.DataFrame(
+    regularisation_summary
+)
+
+print("\nRegularisation Model Comparison:")
+print(regularisation_df.to_string(index=False))
+
+
+# 6. Extract Lasso coefficients
+best_lasso = regularisation_results["Lasso"]
+
+lasso_coefficients = (
+    best_lasso
+    .named_steps["model"]
+    .coef_
+)
+
+lasso_feature_names = (
+    best_lasso
+    .named_steps["preprocessor"]
+    .get_feature_names_out()
+)
+
+
+# 7. Find coefficients exactly equal to zero
+zero_mask = (lasso_coefficients == 0)
+
+zero_features = lasso_feature_names[zero_mask]
+
+zero_count = int(zero_mask.sum())
+
+print("\nLasso Zero Coefficient Analysis:")
+print("Total coefficients:", len(lasso_coefficients))
+print("Exactly zero coefficients:", zero_count)
+
+print("\nFeatures with zero coefficients:")
+
+for feature in zero_features:
+    print(feature)
+
+
+# 8. Compare Ridge and ElasticNet coefficient counts
+for model_name in ["Ridge", "ElasticNet"]:
+
+    fitted_model = regularisation_results[model_name]
+
+    coefficients = fitted_model.named_steps["model"].coef_
+
+    print(
+        f"\n{model_name} exactly zero coefficients:",
+        int((coefficients == 0).sum())
+    )
+

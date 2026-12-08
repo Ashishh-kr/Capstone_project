@@ -108,3 +108,137 @@ The following columns from `orders.csv` are excluded from the ETA model's direct
 ### 5. Conclusion
 
 Feature engineering, preprocessing, and leakage checks have been implemented. The pipeline uses training-only fitted preprocessing and preserves the same transformations for test and future data. The linear design matrix passed the full-column-rank check.
+
+## Task 3: Linear and Distance-Based Models
+
+### 1. Model Evaluation
+
+Two regression models were evaluated using 5-fold cross-validation on the training dataset.
+
+Cross-validation configuration:
+- Number of folds: 5
+- Shuffle: True
+- Random state: 42
+- Evaluation metric: RMSE (minutes)
+
+### 2. Linear Regression Results
+
+| Fold | RMSE (minutes) |
+|---|---:|
+| 1 | 6.017 |
+| 2 | 6.244 |
+| 3 | 5.874 |
+| 4 | 5.792 |
+| 5 | 6.046 |
+| **Mean** | **5.995** |
+
+### 3. K-Nearest Neighbours Results
+
+KNN was evaluated using odd values of k from 3 to 31.
+
+| k | Mean CV RMSE |
+|---:|---:|
+| 3 | 8.136 |
+| 5 | 7.740 |
+| 7 | 7.535 |
+| 9 | 7.442 |
+| 11 | 7.391 |
+| 13 | 7.362 |
+| 15 | 7.365 |
+| 17 | 7.376 |
+| 19 | 7.378 |
+| 21 | 7.398 |
+| 23 | 7.409 |
+| 25 | 7.422 |
+| 27 | 7.431 |
+| 29 | 7.442 |
+| 31 | 7.454 |
+
+The best KNN configuration was k = 13, with a mean CV RMSE of 7.362 minutes.
+
+### 4. Model Comparison
+
+| Model | Mean CV RMSE |
+|---|---:|
+| Linear Regression | 5.995 |
+| KNN (k=13) | 7.362 |
+
+Linear Regression achieved a lower cross-validation RMSE than KNN. Therefore, Linear Regression performed better in this initial model comparison.
+
+### 5. Linear Regression Coefficient Analysis
+
+The three largest coefficients by absolute magnitude were:
+
+| Feature | Coefficient |
+|---|---:|
+| weather_heavy_rain | +13.784 |
+| distance_km | +11.343 |
+| weather_rain | +5.687 |
+
+The numerical features were standardized before model fitting. Therefore, the distance coefficient represents the estimated change in delivery time for a one-standard-deviation increase in distance, keeping other features constant.
+
+The baseline weather category was `clear`. The `weather_rain` coefficient of +5.687 means that rain is associated with approximately 5.687 additional delivery minutes compared with clear weather, holding other features constant.
+
+A one-hot encoded category coefficient represents a difference relative to its baseline category, not an absolute effect.
+
+### 6. Conclusion
+
+Linear Regression achieved a mean cross-validation RMSE of 5.995 minutes, while the best KNN model achieved 7.362 minutes at k = 13.
+
+These results indicate that Linear Regression performed better in the initial comparison. Final model selection and evaluation will follow the validation protocol, with the test dataset reserved for final evaluation.
+
+## Task 4: Regularisation
+
+### 1. Methodology
+
+Ridge, Lasso and ElasticNet regression models were evaluated using 5-fold cross-validation.
+
+A logarithmic grid of 10 alpha values was tested, ranging from 0.001 to 100.
+
+The selection metric was mean cross-validation RMSE. The best alpha for each model was selected using GridSearchCV.
+
+### 2. Regularisation Results
+
+| Model | Best Alpha | Mean CV RMSE |
+|---|---:|---:|
+| Ridge | 2.154435 | 5.994514 |
+| Lasso | 0.012915 | 5.990268 |
+| ElasticNet | 0.001000 | 5.994213 |
+
+Lasso achieved the lowest mean cross-validation RMSE of approximately 5.990 minutes.
+
+### 3. Lasso Zero-Coefficient Analysis
+
+Lasso produced exactly zero coefficients for 9 out of 30 features.
+
+| Feature | Coefficient |
+|---|---:|
+| num__hour_sin | 0 |
+| num__hour_cos | 0 |
+| cat__city_Mumbai | 0 |
+| cat__city_Pune | 0 |
+| cat__payment_mode_cod | 0 |
+| cat__payment_mode_wallet | 0 |
+| cat__distance_band_medium | 0 |
+| cat__distance_band_very_long | 0 |
+| cat__price_tier_2 | 0 |
+
+A zeroed one-hot dummy coefficient means that the model estimates no additional linear difference between that category and its baseline category, holding other features constant.
+
+### 4. Ridge and ElasticNet Comparison
+
+| Model | Exactly Zero Coefficients |
+|---|---:|
+| Ridge | 0 |
+| Lasso | 9 |
+| ElasticNet | 2 |
+
+Ridge generally shrinks coefficients towards zero but does not force them to become exactly zero. Lasso uses an L1 penalty, which can force some coefficients to exactly zero and perform feature selection. ElasticNet combines L1 and L2 penalties.
+
+### 5. Conclusion
+
+Among the three regularised models, Lasso achieved the lowest mean cross-validation RMSE of 5.990 minutes with an alpha of 0.012915.
+
+Lasso also removed 9 features by assigning their coefficients exactly zero. Ridge removed none, while ElasticNet removed 2.
+
+These results show that Lasso achieved a small improvement in predictive performance while producing a simpler model.
