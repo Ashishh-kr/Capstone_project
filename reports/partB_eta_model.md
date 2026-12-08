@@ -242,3 +242,62 @@ Among the three regularised models, Lasso achieved the lowest mean cross-validat
 Lasso also removed 9 features by assigning their coefficients exactly zero. Ridge removed none, while ElasticNet removed 2.
 
 These results show that Lasso achieved a small improvement in predictive performance while producing a simpler model.
+
+### Task 5: Tree Ensembles
+
+**ETA validation split**
+
+The original training data was divided into an 80/20 random split using `train_test_split(test_size=0.2, random_state=42)`. The resulting ETA training set contained 7,654 rows and the validation set contained 1,914 rows. The original test set was kept separate.
+
+**Random Forest Regressor**
+
+A Random Forest Regressor was trained with 300 trees, bootstrap sampling and out-of-bag scoring enabled.
+
+| Evaluation | R² |
+|---|---:|
+| Out-of-bag | 0.8103 |
+| ETA validation | 0.8060 |
+| Test (reporting only) | 0.8077 |
+
+The OOB and validation scores are close, indicating similar performance across the two evaluation approaches.
+
+**Top 5 Random Forest features**
+
+Impurity-based importance:
+
+| Feature | Importance |
+|---|---:|
+| distance_km | 0.584339 |
+| avg_prep_min | 0.131106 |
+| distance_rain_interaction | 0.073565 |
+| distance_band_very_long | 0.034885 |
+| order_value_inr | 0.023172 |
+
+Permutation importance:
+
+| Feature | Importance |
+|---|---:|
+| distance_km | 0.900669 |
+| avg_prep_min | 0.201824 |
+| distance_rain_interaction | 0.129289 |
+| is_peak_hour | 0.041525 |
+| weather_heavy_rain | 0.019670 |
+
+The two importance methods can disagree because impurity-based importance measures reductions in impurity from tree splits, whereas permutation importance measures the decrease in validation performance when a feature is shuffled.
+
+**XGBoost Regressor with Early Stopping**
+
+XGBoost was trained using the same ETA training and validation split, with early stopping enabled using validation RMSE.
+
+- Best iteration: 182
+- Validation R²: 0.8156
+- Test R² (reporting only): 0.8204
+
+**Comparison and conclusion**
+
+| Model | Validation R² | Test R² |
+|---|---:|---:|
+| Random Forest | 0.8060 | 0.8077 |
+| XGBoost | 0.8156 | 0.8204 |
+
+XGBoost achieved a slightly higher validation R² than Random Forest. Therefore, XGBoost performed better among these two tree ensemble models on the ETA validation split.

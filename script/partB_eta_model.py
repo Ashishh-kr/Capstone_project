@@ -17,6 +17,13 @@ from sklearn.model_selection import KFold, cross_val_score
 from sklearn.linear_model import Ridge, Lasso, ElasticNet
 from sklearn.model_selection import GridSearchCV
 
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import r2_score
+from sklearn.base import clone
+from xgboost import XGBRegressor
+
 train = pd.read_csv("data/train_imputed.csv")
 test = pd.read_csv("data/test_imputed.csv")
 
@@ -452,3 +459,208 @@ for model_name in ["Ridge", "ElasticNet"]:
         int((coefficients == 0).sum())
     )
 
+
+
+
+# ============================================================
+# TASK 5: TREE ENSEMBLES
+# ============================================================
+
+# ------------------------------------------------------------
+# 1. Create one common ETA validation split
+# ------------------------------------------------------------
+
+eta_train, eta_val = train_test_split(
+    train,
+    test_size=0.2,
+    random_state=42
+)
+
+X_eta_train = eta_train.drop(columns=["delivery_time_min"])
+y_eta_train = eta_train["delivery_time_min"]
+
+X_eta_val = eta_val.drop(columns=["delivery_time_min"])
+y_eta_val = eta_val["delivery_time_min"]
+
+# Original test set is kept separate for final reporting
+X_test = test.drop(columns=["delivery_time_min"])
+y_test = test["delivery_time_min"]
+
+print("\n========== ETA VALIDATION SPLIT ==========")
+print("ETA training rows:", len(eta_train))
+print("ETA validation rows:", len(eta_val))
+
+
+# ------------------------------------------------------------
+# 2. Random Forest Regressor with OOB scoring
+# ------------------------------------------------------------
+
+rf_pipeline = Pipeline(steps=[
+    ("features", clone(feature_builder)),
+    ("preprocessor", clone(preprocessor)),
+    ("model", RandomForestRegressor(
+        n_estimators=300,
+        min_samples_leaf=2,
+        max_features=0.8,
+        bootstrap=True,
+        oob_score=True,
+        random_state=42,
+        n_jobs=-1
+    ))
+])
+
+# Train Random Forest on 80% ETA training split
+rf_pipeline.fit(X_eta_train, y_eta_train)
+
+rf_model = rf_pipeline.named_steps["model"]
+
+# OOB R-squared
+rf_oob_r2 = rf_model.oob_score_
+
+# Validation R-squared
+rf_val_predictions = rf_pipeline.predict(X_eta_val)
+
+rf_val_r2 = r2_score(
+    y_eta_val,
+    rf_val_predictions
+)
+
+# Test R-squared (reporting figure only)
+rf_test_predictions = rf_pipeline.predict(X_test)
+
+rf_test_r2 = r2_score(
+    y_test,
+    rf_test_predictions
+)
+
+print("\n========== RANDOM FOREST RESULTS ==========")
+print("OOB R2:", rf_oob_r2)
+print("Validation R2:", rf_val_r2)
+print("Test R2:", rf_test_r2)
+
+
+# ------------------------------------------------------------
+# 3. Random Forest: Impurity-based feature importance
+# ------------------------------------------------------------
+
+rf_feature_names = rf_pipeline.named_steps[
+    "preprocessor"
+].get_feature_names_out()
+
+impurity_importance = pd.Series(
+    rf_model.feature_importances_,
+    index=rf_feature_names
+).sort_values(ascending=False)
+
+print("\n========== TOP 5 IMPURITY-BASED FEATURES ==========")
+print(impurity_importance.head(5))
+
+
+# ------------------------------------------------------------
+# 4. Random Forest: Permutation feature importance
+# ------------------------------------------------------------
+
+# Transform validation data using the fitted feature builder
+# and preprocessor
+X_val_features = rf_pipeline.named_steps[
+    "features"
+].transform(X_eta_val)
+
+X_val_transformed = rf_pipeline.named_steps[
+    "preprocessor"
+].transform(X_val_features)
+
+permutation_result = permutation_importance(
+    rf_model,
+    X_val_transformed,
+    y_eta_val,
+    n_repeats=10,
+    random_state=42,
+    scoring="r2",
+    n_jobs=-1
+)
+
+permutation_importance_scores = pd.Series(
+    permutation_result.importances_mean,
+    index=rf_feature_names
+).sort_values(ascending=False)
+
+print("\n========== TOP 5 PERMUTATION FEATURES ==========")
+print(permutation_importance_scores.head(5))
+
+
+# ------------------------------------------------------------
+# 5. XGBoost with Early Stopping
+# ------------------------------------------------------------
+
+# Clone the existing feature-engineering and preprocessing
+# pipeline. It will be fitted only on ETA training data.
+xgb_preprocessor = clone(eta_pipeline)
+
+X_xgb_train = xgb_preprocessor.fit_transform(
+    X_eta_train,
+    y_eta_train
+)
+
+X_xgb_val = xgb_preprocessor.transform(X_eta_val)
+
+X_xgb_test = xgb_preprocessor.transform(X_test)
+
+xgb_model = XGBRegressor(
+    n_estimators=1000,
+    learning_rate=0.03,
+    max_depth=6,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    objective="reg:squarederror",
+    eval_metric="rmse",
+    early_stopping_rounds=50,
+    random_state=42,
+    n_jobs=1
+)
+
+# Early stopping uses the same ETA validation split
+xgb_model.fit(
+    X_xgb_train,
+    y_eta_train,
+    eval_set=[(X_xgb_val, y_eta_val)],
+    verbose=False
+)
+
+# Best iteration selected by early stopping
+print("\n========== XGBOOST RESULTS ==========")
+print("Best iteration:", xgb_model.best_iteration)
+
+# Validation R-squared
+xgb_val_predictions = xgb_model.predict(X_xgb_val)
+
+xgb_val_r2 = r2_score(
+    y_eta_val,
+    xgb_val_predictions
+)
+
+print("Validation R2:", xgb_val_r2)
+
+# Test R-squared (reporting figure only)
+xgb_test_predictions = xgb_model.predict(X_xgb_test)
+
+xgb_test_r2 = r2_score(
+    y_test,
+    xgb_test_predictions
+)
+
+print("Test R2:", xgb_test_r2)
+
+
+# ------------------------------------------------------------
+# 6. Summary of Tree Ensemble Results
+# ------------------------------------------------------------
+
+tree_results = pd.DataFrame({
+    "Model": ["Random Forest", "XGBoost"],
+    "Validation R2": [rf_val_r2, xgb_val_r2],
+    "Test R2": [rf_test_r2, xgb_test_r2]
+})
+
+print("\n========== TREE ENSEMBLE COMPARISON ==========")
+print(tree_results.to_string(index=False))
