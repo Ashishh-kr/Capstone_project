@@ -301,3 +301,59 @@ XGBoost was trained using the same ETA training and validation split, with early
 | XGBoost | 0.8156 | 0.8204 |
 
 XGBoost achieved a slightly higher validation R² than Random Forest. Therefore, XGBoost performed better among these two tree ensemble models on the ETA validation split.
+
+
+## Task 6: Validation, Hyperparameter Tuning and Experiment Tracking
+
+### Experimental protocol
+
+- Reused the ETA validation split created in Task 5.
+- Training portion: 80% of the training data.
+- Validation portion: 20% of the training data.
+- Used 5-fold cross-validation for hyperparameter tuning.
+- Test data was not used for model selection.
+
+### Hyperparameter tuning
+
+Two model families were tuned:
+
+1. Ridge Regression: exhaustive Grid Search over 8 alpha values.
+2. Random Forest: Randomized Search over 20 sampled configurations.
+
+A total of 28 configurations were evaluated, followed by one FINAL experiment.
+
+### Selected model
+
+Ridge Regression was selected using the lowest validation RMSE.
+
+Best parameter:
+- alpha = 20
+
+### Final performance
+
+| Metric | Value |
+|---|---:|
+| CV RMSE Mean | 6.004946 |
+| CV RMSE Std | 0.134867 |
+| Validation RMSE | 6.014596 |
+| Test RMSE | 6.116864 |
+| Test MAE | 4.6543 |
+| Test R² | 0.828 |
+
+### Baseline comparison
+
+Baseline Test RMSE: 14.749624
+
+Final Test RMSE: 6.116864
+
+The final model reduced RMSE by approximately 58.53% compared with the baseline and achieved the required 30% improvement target.
+
+### Experiment tracking
+
+All 29 experiments are recorded in `experiments/experiment_log.csv`.
+
+The log contains exactly one FINAL row. Test metrics are recorded only in that row. All experiments share the same SHA-256 data version hash.
+
+The final fitted pipeline is saved at:
+
+`models/eta_pipeline.joblib`

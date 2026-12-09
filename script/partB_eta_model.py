@@ -16,6 +16,7 @@ from sklearn.model_selection import KFold, cross_val_score
 
 from sklearn.linear_model import Ridge, Lasso, ElasticNet
 from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import RandomizedSearchCV
 
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestRegressor
@@ -23,6 +24,25 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import r2_score
 from sklearn.base import clone
 from xgboost import XGBRegressor
+
+import hashlib
+import json
+import itertools
+import joblib
+
+from pathlib import Path
+
+from sklearn.model_selection import (
+    KFold,
+    ParameterGrid,
+    ParameterSampler,
+    cross_validate
+)
+from sklearn.metrics import (
+    mean_squared_error,
+    mean_absolute_error,
+    r2_score
+)
 
 train = pd.read_csv("data/train_imputed.csv")
 test = pd.read_csv("data/test_imputed.csv")
@@ -664,3 +684,572 @@ tree_results = pd.DataFrame({
 
 print("\n========== TREE ENSEMBLE COMPARISON ==========")
 print(tree_results.to_string(index=False))
+
+
+train_raw = pd.read_csv(
+    "data/train.csv",
+    keep_default_na=False,
+    na_values=[""]
+)
+
+test_raw = pd.read_csv(
+    "data/test.csv",
+    keep_default_na=False,
+    na_values=[""]
+)
+
+print("Raw training data:", train_raw.shape)
+print("Raw test data:", test_raw.shape)
+
+
+# ------------------------------------------------------------
+# 2. REUSE TASK 5 VALIDATION SPLIT
+# ------------------------------------------------------------
+# eta_train and eta_val were created in Task 5.
+# We are reusing their indexes; no new split is created.
+
+eta_train_raw = train_raw.loc[eta_train.index].copy()
+eta_val_raw = train_raw.loc[eta_val.index].copy()
+
+X_fit = eta_train_raw.drop(columns=["delivery_time_min"])
+y_fit = eta_train_raw["delivery_time_min"]
+
+X_val = eta_val_raw.drop(columns=["delivery_time_min"])
+y_val = eta_val_raw["delivery_time_min"]
+
+X_full = train_raw.drop(columns=["delivery_time_min"])
+y_full = train_raw["delivery_time_min"]
+
+X_test = test_raw.drop(columns=["delivery_time_min"])
+y_test_final = test_raw["delivery_time_min"]
+
+print("\nETA training rows:", len(X_fit))
+print("ETA validation rows:", len(X_val))
+print("Full training rows:", len(X_full))
+print("Test rows:", len(X_test))
+
+
+# ------------------------------------------------------------
+# 3. DATA VERSION: SHA-256 HASH OF data/train.csv
+# ------------------------------------------------------------
+
+data_version = hashlib.sha256(
+    Path("data/train.csv").read_bytes()
+).hexdigest()
+
+print("\nData version:", data_version)
+
+
+# ------------------------------------------------------------
+# 4. FEATURE ENGINEERING SETUP
+# ------------------------------------------------------------
+# Frequency counts are calculated using training data only.
+
+freq_counts_task6 = (
+    train_raw["restaurant_id"]
+    .value_counts()
+    .to_dict()
+)
+
+feature_builder_task6 = FunctionTransformer(
+    build_features,
+    kw_args={"freq_counts": freq_counts_task6},
+    validate=False
+)
+
+
+# ------------------------------------------------------------
+# 5. CREATE A REUSABLE ETA PIPELINE
+# ------------------------------------------------------------
+
+def make_eta_pipeline(model):
+
+    return Pipeline(steps=[
+        (
+            "features",
+            clone(feature_builder_task6)
+        ),
+        (
+            "preprocessor",
+            clone(preprocessor)
+        ),
+        (
+            "model",
+            model
+        )
+    ])
+
+
+# ------------------------------------------------------------
+# 6. CROSS-VALIDATION SETUP
+# ------------------------------------------------------------
+
+cv_strategy = KFold(
+    n_splits=5,
+    shuffle=True,
+    random_state=42
+)
+
+
+# ------------------------------------------------------------
+# 7. EXPERIMENT LOG SETUP
+# ------------------------------------------------------------
+
+experiment_rows = []
+
+log_columns = [
+    "run_id",
+    "model",
+    "data_version",
+    "params_json",
+    "cv_rmse_mean",
+    "cv_rmse_std",
+    "val_rmse",
+    "test_rmse",
+    "test_mae",
+    "test_r2",
+    "notes"
+]
+
+
+def record_experiment(
+    run_id,
+    model_name,
+    params,
+    cv_rmse_mean,
+    cv_rmse_std,
+    val_rmse,
+    notes
+):
+
+    experiment_rows.append({
+        "run_id": run_id,
+        "model": model_name,
+        "data_version": data_version,
+        "params_json": json.dumps(params, sort_keys=True),
+        "cv_rmse_mean": cv_rmse_mean,
+        "cv_rmse_std": cv_rmse_std,
+        "val_rmse": val_rmse,
+        "test_rmse": None,
+        "test_mae": None,
+        "test_r2": None,
+        "notes": notes
+    })
+
+
+# ------------------------------------------------------------
+# 8. EXHAUSTIVE GRID SEARCH: RIDGE REGRESSION
+# ------------------------------------------------------------
+
+ridge_pipeline = make_eta_pipeline(
+    Ridge()
+)
+
+ridge_param_grid = {
+    "model__alpha": [
+        0.01,
+        0.1,
+        1,
+        5,
+        10,
+        20,
+        50,
+        100
+    ]
+}
+
+ridge_grid_search = GridSearchCV(
+    estimator=ridge_pipeline,
+    param_grid=ridge_param_grid,
+    scoring="neg_root_mean_squared_error",
+    cv=cv_strategy,
+    refit=False,
+    n_jobs=1,
+    return_train_score=False
+)
+
+ridge_grid_search.fit(
+    X_fit,
+    y_fit
+)
+
+print("\nRidge Grid Search completed.")
+print("Ridge configurations:", len(ridge_grid_search.cv_results_["params"]))
+
+
+# Evaluate every Ridge configuration on the SAME validation split.
+
+for i, params in enumerate(ridge_grid_search.cv_results_["params"]):
+
+    candidate = make_eta_pipeline(
+        Ridge()
+    )
+
+    candidate.set_params(**params)
+
+    candidate.fit(
+        X_fit,
+        y_fit
+    )
+
+    val_predictions = candidate.predict(X_val)
+
+    val_rmse = np.sqrt(
+        mean_squared_error(
+            y_val,
+            val_predictions
+        )
+    )
+
+    cv_rmse_mean = -ridge_grid_search.cv_results_[
+        "mean_test_score"
+    ][i]
+
+    cv_rmse_std = ridge_grid_search.cv_results_[
+        "std_test_score"
+    ][i]
+
+    record_experiment(
+        run_id=f"RIDGE_{i + 1:02d}",
+        model_name="Ridge",
+        params=params,
+        cv_rmse_mean=cv_rmse_mean,
+        cv_rmse_std=cv_rmse_std,
+        val_rmse=val_rmse,
+        notes="Exhaustive Grid Search; validation on Task 5 split."
+    )
+
+    print(
+        f"Ridge {i + 1}: "
+        f"CV RMSE={cv_rmse_mean:.4f}, "
+        f"Validation RMSE={val_rmse:.4f}"
+    )
+
+
+# ------------------------------------------------------------
+# 9. RANDOMIZED SEARCH: RANDOM FOREST
+# ------------------------------------------------------------
+
+rf_pipeline = make_eta_pipeline(
+    RandomForestRegressor(
+        random_state=42,
+        n_jobs=1
+    )
+)
+
+rf_param_distributions = {
+    "model__n_estimators": [100, 200, 300],
+    "model__max_depth": [None, 10, 20],
+    "model__min_samples_leaf": [1, 2, 4],
+    "model__max_features": [0.7, 1.0]
+}
+
+rf_random_search = RandomizedSearchCV(
+    estimator=rf_pipeline,
+    param_distributions=rf_param_distributions,
+    n_iter=20,
+    scoring="neg_root_mean_squared_error",
+    cv=cv_strategy,
+    refit=False,
+    random_state=42,
+    n_jobs=1,
+    return_train_score=False
+)
+
+rf_random_search.fit(
+    X_fit,
+    y_fit
+)
+
+print("\nRandom Forest Randomized Search completed.")
+print("Random Forest configurations:", len(rf_random_search.cv_results_["params"]))
+
+
+# Evaluate all 20 sampled configurations on the SAME validation split.
+
+for i, params in enumerate(rf_random_search.cv_results_["params"]):
+
+    candidate = make_eta_pipeline(
+        RandomForestRegressor(
+            random_state=42,
+            n_jobs=1
+        )
+    )
+
+    candidate.set_params(**params)
+
+    candidate.fit(
+        X_fit,
+        y_fit
+    )
+
+    val_predictions = candidate.predict(X_val)
+
+    val_rmse = np.sqrt(
+        mean_squared_error(
+            y_val,
+            val_predictions
+        )
+    )
+
+    cv_rmse_mean = -rf_random_search.cv_results_[
+        "mean_test_score"
+    ][i]
+
+    cv_rmse_std = rf_random_search.cv_results_[
+        "std_test_score"
+    ][i]
+
+    record_experiment(
+        run_id=f"RF_{i + 1:02d}",
+        model_name="RandomForest",
+        params=params,
+        cv_rmse_mean=cv_rmse_mean,
+        cv_rmse_std=cv_rmse_std,
+        val_rmse=val_rmse,
+        notes="20 sampled configurations; validation on Task 5 split."
+    )
+
+    print(
+        f"Random Forest {i + 1}: "
+        f"CV RMSE={cv_rmse_mean:.4f}, "
+        f"Validation RMSE={val_rmse:.4f}"
+    )
+
+
+# ------------------------------------------------------------
+# 10. SELECT THE BEST MODEL USING VALIDATION RMSE
+# ------------------------------------------------------------
+# Test metrics are NOT used for model selection.
+
+best_experiment = min(
+    experiment_rows,
+    key=lambda row: row["val_rmse"]
+)
+
+best_model_name = best_experiment["model"]
+
+best_params = json.loads(
+    best_experiment["params_json"]
+)
+
+print("\nBest model:", best_model_name)
+print("Best parameters:", best_params)
+print("Best validation RMSE:", best_experiment["val_rmse"])
+
+
+# ------------------------------------------------------------
+# 11. REFIT SELECTED MODEL ON FULL TRAINING DATA
+# ------------------------------------------------------------
+
+if best_model_name == "Ridge":
+
+    final_estimator = Ridge()
+
+else:
+
+    final_estimator = RandomForestRegressor(
+        random_state=42,
+        n_jobs=1
+    )
+
+
+final_pipeline = make_eta_pipeline(
+    final_estimator
+)
+
+final_pipeline.set_params(**best_params)
+
+final_pipeline.fit(
+    X_full,
+    y_full
+)
+
+print("\nFinal model fitted on full training data.")
+
+
+# ------------------------------------------------------------
+# 12. EVALUATE TEST SET ONLY ONCE
+# ------------------------------------------------------------
+
+test_predictions = final_pipeline.predict(
+    X_test
+)
+
+final_test_rmse = np.sqrt(
+    mean_squared_error(
+        y_test_final,
+        test_predictions
+    )
+)
+
+final_test_mae = mean_absolute_error(
+    y_test_final,
+    test_predictions
+)
+
+final_test_r2 = r2_score(
+    y_test_final,
+    test_predictions
+)
+
+print("\nFINAL TEST RESULTS")
+print("Test RMSE:", final_test_rmse)
+print("Test MAE:", final_test_mae)
+print("Test R2:", final_test_r2)
+
+
+# ------------------------------------------------------------
+# 13. ADD EXACTLY ONE FINAL ROW TO EXPERIMENT LOG
+# ------------------------------------------------------------
+
+experiment_rows.append({
+    "run_id": "FINAL",
+    "model": best_model_name,
+    "data_version": data_version,
+    "params_json": json.dumps(best_params, sort_keys=True),
+    "cv_rmse_mean": best_experiment["cv_rmse_mean"],
+    "cv_rmse_std": best_experiment["cv_rmse_std"],
+    "val_rmse": best_experiment["val_rmse"],
+    "test_rmse": final_test_rmse,
+    "test_mae": final_test_mae,
+    "test_r2": final_test_r2,
+    "notes": (
+        "Selected using validation RMSE; "
+        "refitted on full training data; "
+        "test set evaluated once."
+    )
+})
+
+
+# ------------------------------------------------------------
+# 14. SAVE EXPERIMENT LOG
+# ------------------------------------------------------------
+
+Path("experiments").mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+experiment_log = pd.DataFrame(
+    experiment_rows,
+    columns=log_columns
+)
+
+experiment_log.to_csv(
+    "experiments/experiment_log.csv",
+    index=False
+)
+
+print("\nExperiment log saved.")
+
+
+# ------------------------------------------------------------
+# 15. VERIFY EXPERIMENT LOG REQUIREMENTS
+# ------------------------------------------------------------
+
+check_log = pd.read_csv(
+    "experiments/experiment_log.csv"
+)
+
+assert len(check_log) >= 12
+
+assert (check_log["run_id"] == "FINAL").sum() == 1
+
+assert check_log["data_version"].nunique() == 1
+
+assert check_log["data_version"].iloc[0] == data_version
+
+assert check_log["data_version"].iloc[0] == data_version
+assert len(data_version) == 64
+
+non_final_rows = check_log[
+    check_log["run_id"] != "FINAL"
+]
+
+final_rows = check_log[
+    check_log["run_id"] == "FINAL"
+]
+
+assert non_final_rows[
+    ["test_rmse", "test_mae", "test_r2"]
+].isna().all().all()
+
+assert final_rows[
+    ["test_rmse", "test_mae", "test_r2"]
+].notna().all().all()
+
+assert check_log[
+    ["run_id", "model", "data_version", "params_json",
+     "cv_rmse_mean", "cv_rmse_std", "val_rmse",
+     "test_rmse", "test_mae", "test_r2", "notes"]
+].columns.tolist() == log_columns
+
+print("\nEXPERIMENT LOG VERIFICATION")
+print("Total runs:", len(check_log))
+print("FINAL rows:", len(final_rows))
+print("Same data hash in every row:", check_log["data_version"].nunique() == 1)
+print("Non-FINAL test metrics empty:", non_final_rows[
+    ["test_rmse", "test_mae", "test_r2"]
+].isna().all().all())
+
+
+# ------------------------------------------------------------
+# 16. SAVE FINAL PIPELINE
+# ------------------------------------------------------------
+
+Path("models").mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+joblib.dump(
+    final_pipeline,
+    "models/eta_pipeline.joblib",
+    compress=3
+)
+
+print("\nFinal pipeline saved.")
+
+
+# ------------------------------------------------------------
+# 17. VERIFY MODEL SIZE AND SHA-256 HASH
+# ------------------------------------------------------------
+
+model_path = Path(
+    "models/eta_pipeline.joblib"
+)
+
+model_size_bytes = model_path.stat().st_size
+
+model_size_mb = model_size_bytes / (1024 * 1024)
+
+model_hash = hashlib.sha256(
+    model_path.read_bytes()
+).hexdigest()
+
+print("\nMODEL VERIFICATION")
+print("Model size (MB):", model_size_mb)
+print("Model SHA-256:", model_hash)
+
+assert model_size_mb < 25, "Model file must be under 25 MB."
+
+
+# ------------------------------------------------------------
+# 18. LOAD SAVED MODEL AND PREDICT FIVE TEST ROWS
+# ------------------------------------------------------------
+
+loaded_pipeline = joblib.load(
+    "models/eta_pipeline.joblib"
+)
+
+five_predictions = loaded_pipeline.predict(
+    X_test.head(5)
+)
+
+print("\nFIVE TEST PREDICTIONS")
+print(five_predictions)
+
+assert len(five_predictions) == 5
+
+print("\nTASK 6 COMPLETED SUCCESSFULLY.")
