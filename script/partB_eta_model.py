@@ -66,6 +66,19 @@ print("Required final RMSE:", target_rmse)
 freq_counts = train["restaurant_id"].value_counts().to_dict()
 
 train_features = build_features(train, freq_counts)
+raw_test = pd.read_csv(
+    "data/test.csv",
+    keep_default_na=False,
+    na_values=[""]
+)
+
+raw_test = pd.read_csv(
+    "data/test.csv",
+    keep_default_na=False,
+    na_values=[""]
+)
+
+test_distance_missing = raw_test["distance_km"].isna().reset_index(drop=True)
 test_features = build_features(test, freq_counts)
 
 # 4. Select numerical and categorical features
@@ -1097,8 +1110,86 @@ print("\nFINAL TEST RESULTS")
 print("Test RMSE:", final_test_rmse)
 print("Test MAE:", final_test_mae)
 print("Test R2:", final_test_r2)
+print("\nTEST DATA COLUMNS:")
+print(X_test.columns.tolist())
+
+print("\nTEST DATA SAMPLE:")
+print(X_test.head())
+
+# ------------------------------------------------------------
+# 12A. SUBGROUP RMSE ANALYSIS
+# ------------------------------------------------------------
+
+subgroup_data = pd.DataFrame({
+    "city": test_features["city"].reset_index(drop=True),
+    "distance_band": (
+        test_features["distance_band"]
+        .astype("object")
+        .fillna("missing")
+        .reset_index(drop=True)
+    ),
+    "distance_status": np.where(
+        test_distance_missing,
+        "Missing",
+        "Available"
+    ),
+    "actual": np.asarray(y_test_final),
+    "predicted": np.asarray(test_predictions)
+})
+
+assert len(subgroup_data) == len(test_predictions)
 
 
+def calculate_group_rmse(data, group_column):
+
+    results = []
+
+    for group_name, group in data.groupby(group_column):
+
+        rmse = np.sqrt(
+            mean_squared_error(
+                group["actual"],
+                group["predicted"]
+            )
+        )
+
+        results.append({
+            group_column: group_name,
+            "rows": len(group),
+            "rmse": rmse
+        })
+
+    return pd.DataFrame(results)
+
+
+# City-wise RMSE
+city_rmse = calculate_group_rmse(
+    subgroup_data,
+    "city"
+)
+
+print("\nCITY-WISE RMSE")
+print(city_rmse.to_string(index=False))
+
+
+# Distance-band-wise RMSE
+distance_rmse = calculate_group_rmse(
+    subgroup_data,
+    "distance_band"
+)
+
+print("\nDISTANCE-BAND-WISE RMSE")
+print(distance_rmse.to_string(index=False))
+
+
+# Missing vs available distance RMSE
+missing_distance_rmse = calculate_group_rmse(
+    subgroup_data,
+    "distance_status"
+)
+
+print("\nMISSING VS AVAILABLE DISTANCE RMSE")
+print(missing_distance_rmse.to_string(index=False))
 # ------------------------------------------------------------
 # 13. ADD EXACTLY ONE FINAL ROW TO EXPERIMENT LOG
 # ------------------------------------------------------------

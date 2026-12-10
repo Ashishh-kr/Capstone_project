@@ -357,3 +357,43 @@ The log contains exactly one FINAL row. Test metrics are recorded only in that r
 The final fitted pipeline is saved at:
 
 `models/eta_pipeline.joblib`
+
+
+
+## Additional Analysis: Test-Set Error Breakdown
+
+The final model was further evaluated across different groups in the test dataset. These analyses were performed after model selection and were not used for hyperparameter tuning.
+
+### City-wise RMSE
+
+| City | Rows | RMSE |
+|---|---:|---:|
+| Bengaluru | 518 | 5.873726 |
+| Delhi | 450 | 5.986294 |
+| Hyderabad | 426 | 5.889807 |
+| Mumbai | 525 | 6.095005 |
+| Pune | 473 | 6.698047 |
+
+Pune has the highest RMSE among the five cities, indicating comparatively higher prediction error for its test samples.
+
+### Distance-band-wise RMSE
+
+| Distance Band | Rows | RMSE |
+|---|---:|---:|
+| long | 579 | 5.912681 |
+| medium | 1166 | 6.519215 |
+| short | 540 | 5.027196 |
+| very_long | 107 | 7.522530 |
+
+The very_long distance band has the highest RMSE, while the short distance band has the lowest RMSE.
+
+### Missing vs Available Distance RMSE
+
+| Distance Status | Rows | RMSE |
+|---|---:|---:|
+| Available | 2301 | 5.553967 |
+| Missing | 91 | 14.266395 |
+
+The model has substantially higher prediction error for orders with missing distance information. This suggests that missing distance information is associated with weaker ETA prediction performance.
+
+All three breakdowns cover the complete test dataset of 2,392 orders.
