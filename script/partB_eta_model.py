@@ -1133,6 +1133,12 @@ subgroup_data = pd.DataFrame({
         "Missing",
         "Available"
     ),
+    
+    "distance_km": pd.to_numeric(
+        raw_test["distance_km"],
+        errors="coerce"
+    ).reset_index(drop=True),
+    
     "actual": np.asarray(y_test_final),
     "predicted": np.asarray(test_predictions)
 })
@@ -1162,7 +1168,37 @@ def calculate_group_rmse(data, group_column):
     return pd.DataFrame(results)
 
 
-# City-wise RMSE
+# ============================================================
+# TASK 7: RESIDUAL AND SEGMENT ANALYSIS
+# ============================================================
+
+# 1. Calculate residuals
+# Residual = Actual - Predicted
+
+subgroup_data["residual"] = (
+    subgroup_data["actual"] - subgroup_data["predicted"]
+)
+
+subgroup_data["absolute_error"] = (
+    subgroup_data["residual"].abs()
+)
+
+# 2. Overall residual statistics
+
+print("\nOVERALL TEST RESIDUAL ANALYSIS")
+
+print(
+    "Residual Mean:",
+    round(subgroup_data["residual"].mean(), 6)
+)
+
+print(
+    "Residual Standard Deviation:",
+    round(subgroup_data["residual"].std(), 6)
+)
+
+# 3. City-wise RMSE
+
 city_rmse = calculate_group_rmse(
     subgroup_data,
     "city"
@@ -1171,18 +1207,43 @@ city_rmse = calculate_group_rmse(
 print("\nCITY-WISE RMSE")
 print(city_rmse.to_string(index=False))
 
+# 4. Three distance bands
+# Short: <= 2 km
+# Medium: > 2 and <= 5 km
+# Long: > 5 km
 
-# Distance-band-wise RMSE
-distance_rmse = calculate_group_rmse(
-    subgroup_data,
-    "distance_band"
+subgroup_data["distance_band_3"] = pd.cut(
+    subgroup_data["distance_km"],
+    bins=[-np.inf, 2, 5, np.inf],
+    labels=["short", "medium", "long"]
 )
 
-print("\nDISTANCE-BAND-WISE RMSE")
+distance_data = subgroup_data.dropna(
+    subset=["distance_band_3"]
+).copy()
+
+distance_rmse = calculate_group_rmse(
+    distance_data,
+    "distance_band_3"
+)
+
+print("\nTHREE DISTANCE-BAND RMSE")
 print(distance_rmse.to_string(index=False))
 
+# 5. Residual standard deviation by distance band
 
-# Missing vs available distance RMSE
+distance_residual_std = (
+    distance_data.groupby("distance_band_3", observed=False)
+    ["residual"]
+    .std()
+    .reset_index(name="residual_std")
+)
+
+print("\nDISTANCE-BAND RESIDUAL STANDARD DEVIATION")
+print(distance_residual_std.to_string(index=False))
+
+# 6. Missing vs available distance RMSE
+
 missing_distance_rmse = calculate_group_rmse(
     subgroup_data,
     "distance_status"
@@ -1190,6 +1251,45 @@ missing_distance_rmse = calculate_group_rmse(
 
 print("\nMISSING VS AVAILABLE DISTANCE RMSE")
 print(missing_distance_rmse.to_string(index=False))
+
+# 7. Residual statistics by distance availability
+
+distance_status_analysis = (
+    subgroup_data.groupby("distance_status")
+    .agg(
+        rows=("residual", "size"),
+        residual_mean=("residual", "mean"),
+        residual_std=("residual", "std")
+    )
+    .reset_index()
+)
+
+print("\nMISSING VS AVAILABLE RESIDUAL ANALYSIS")
+print(distance_status_analysis.to_string(index=False))
+
+# 8. Final consistency checks
+
+print("\nTASK 7 DATA CHECKS")
+
+print("Total test rows:", len(subgroup_data))
+print(
+    "Available distance rows:",
+    subgroup_data["distance_km"].notna().sum()
+)
+print(
+    "Missing distance rows:",
+    subgroup_data["distance_km"].isna().sum()
+)
+
+assert len(subgroup_data) == len(test_predictions)
+assert (
+    subgroup_data["distance_km"].isna().sum()
+    == test_distance_missing.sum()
+)
+
+print("\nTASK 7 ANALYSIS COMPLETED SUCCESSFULLY")
+
+
 # ------------------------------------------------------------
 # 13. ADD EXACTLY ONE FINAL ROW TO EXPERIMENT LOG
 # ------------------------------------------------------------

@@ -360,40 +360,87 @@ The final fitted pipeline is saved at:
 
 
 
-## Additional Analysis: Test-Set Error Breakdown
+## Task 7: Residual and Segment Analysis
 
-The final model was further evaluated across different groups in the test dataset. These analyses were performed after model selection and were not used for hyperparameter tuning.
+### 1. Overall Test Residual Analysis
 
-### City-wise RMSE
+Residuals were calculated as:
 
-| City | Rows | RMSE |
-|---|---:|---:|
+`Residual = Actual Delivery Time - Predicted Delivery Time`
+
+The overall test-set residual statistics were:
+
+| Metric | Value (minutes) |
+| :--- | ---: |
+| Residual Mean | 0.015307 |
+| Residual Standard Deviation | 6.118124 |
+
+The residual mean is close to zero, indicating that the model has very little overall average prediction bias. The residual standard deviation shows the spread of prediction errors around their mean.
+
+### 2. City-wise RMSE
+
+The final model was evaluated separately across the five cities.
+
+| City | Orders | RMSE (minutes) |
+| :--- | ---: | ---: |
 | Bengaluru | 518 | 5.873726 |
 | Delhi | 450 | 5.986294 |
 | Hyderabad | 426 | 5.889807 |
 | Mumbai | 525 | 6.095005 |
 | Pune | 473 | 6.698047 |
 
-Pune has the highest RMSE among the five cities, indicating comparatively higher prediction error for its test samples.
+Pune has the highest RMSE, indicating comparatively weaker prediction performance in that city. Bengaluru has the lowest RMSE.
 
-### Distance-band-wise RMSE
+### 3. Distance-band-wise Error Analysis
 
-| Distance Band | Rows | RMSE |
-|---|---:|---:|
-| long | 579 | 5.912681 |
-| medium | 1166 | 6.519215 |
-| short | 540 | 5.027196 |
-| very_long | 107 | 7.522530 |
+For reporting, test orders were grouped into three distance bands using the following cut points:
 
-The very_long distance band has the highest RMSE, while the short distance band has the lowest RMSE.
+- Short: distance ≤ 2 km
+- Medium: distance > 2 km and ≤ 5 km
+- Long: distance > 5 km
 
-### Missing vs Available Distance RMSE
+| Distance Band | Orders | RMSE (minutes) | Residual Std (minutes) |
+| :--- | ---: | ---: | ---: |
+| Short | 540 | 5.027196 | 5.017275 |
+| Medium | 1,075 | 5.372969 | 5.372186 |
+| Long | 686 | 6.191394 | 6.194387 |
 
-| Distance Status | Rows | RMSE |
-|---|---:|---:|
-| Available | 2301 | 5.553967 |
-| Missing | 91 | 14.266395 |
+Both RMSE and residual standard deviation increase across the distance bands. This indicates that prediction errors become more spread out for longer-distance deliveries.
 
-The model has substantially higher prediction error for orders with missing distance information. This suggests that missing distance information is associated with weaker ETA prediction performance.
+### 4. Missing vs Available Distance Analysis
 
-All three breakdowns cover the complete test dataset of 2,392 orders.
+Orders with missing distance information were evaluated separately from orders with available distance information.
+
+| Distance Status | Orders | RMSE (minutes) | Residual Mean (minutes) | Residual Std (minutes) |
+| :--- | ---: | ---: | ---: | ---: |
+| Available | 2,301 | 5.553967 | -0.038929 | 5.555038 |
+| Missing | 91 | 14.266395 | 1.386696 | 14.277506 |
+
+The model has substantially higher RMSE and residual standard deviation for orders with missing distance information.
+
+The missing-distance group also has a positive residual mean, indicating a slight tendency to underpredict delivery time for this group.
+
+### 5. Error Analysis and Business Interpretation
+
+The residual and segment analysis highlights three important findings:
+
+1. **Distance-related error:** Prediction error increases from short-distance to long-distance orders. Longer-distance deliveries therefore require more cautious ETA estimates.
+2. **City-level variation:** Pune has the highest city-wise RMSE among the five evaluated cities. City-specific operating conditions may contribute to this difference.
+3. **Missing distance information:** Orders with missing distance have substantially higher prediction error than orders with available distance information. These orders should be treated as lower-confidence ETA predictions.
+
+From a business perspective, the platform should prioritise accurate distance collection and consider communicating less precise ETA estimates when distance information is unavailable.
+
+### 6. Data Verification
+
+The segment analysis covered the complete test dataset.
+
+| Verification | Rows |
+| :--- | ---: |
+| Total test orders | 2,392 |
+| Orders with available distance | 2,301 |
+| Orders with missing distance | 91 |
+| Orders assigned to the three distance bands | 2,301 |
+
+The row counts reconcile correctly: 2,301 orders with available distance plus 91 orders with missing distance equal the complete test set of 2,392 orders.
+
+**Conclusion:** The final ETA model performs reasonably well overall, but its prediction errors vary by city and delivery distance. Missing distance information is associated with substantially weaker prediction performance and should be treated as an important operational limitation.
