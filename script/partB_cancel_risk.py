@@ -1,0 +1,47 @@
+import pandas as pd 
+import numpy as np
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import accuracy_score, average_precision_score
+
+train = pd.read_csv("data/train.csv")
+test = pd.read_csv("data/test.csv")
+
+target = "cancelled"
+
+y_train = train[target]
+y_test = test[target]
+
+print("\nPOSITIVE CLASS: cancelled = 1")
+
+print("\nTRAINING CLASS COUNTS")
+print(y_train.value_counts().sort_index())
+
+print("\nTEST CLASS COUNTS")
+print(y_test.value_counts().sort_index())
+
+#never cancell dummy classifier
+
+X_train_dummy = np.zeros((len(y_train),1))
+X_test_dummy = np.zeros((len(y_test),1))
+
+dummy = DummyClassifier(strategy="constant",constant=0)
+dummy.fit(X_train_dummy,y_train)
+
+dummy_pred = dummy.predict(X_test_dummy)
+
+dummy_acc = accuracy_score(y_test, dummy_pred)
+
+print("\nNEVER-CANCELLED DUMMY CLASSIFIER")
+print("Test accuracy:", dummy_acc)
+
+
+no_skill_scores = np.full(len(y_test),y_test.mean())
+
+no_skill_pr_auc = average_precision_score(
+    y_test,
+    no_skill_scores
+)
+
+print("\nNO-SKILL CLASSIFIER")
+print("Test positive rate:", y_test.mean())
+print("No-skill PR-AUC:", no_skill_pr_auc)
