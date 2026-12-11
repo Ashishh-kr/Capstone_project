@@ -359,3 +359,40 @@ All three checks passed the required tolerance of `1e-4`.
 SHAP identified order value, distance, COD payment, promotion status and average preparation time as the five most influential features by mean absolute contribution.
 
 Individual explanations demonstrated how positive and negative feature contributions move the XGBoost raw cancellation score. All additivity checks passed successfully.
+
+## Task 16: Final Cancellation-Risk Pipeline
+
+### Final model selection
+
+Selected Class-weighted Logistic Regression as the final cancellation-risk model to maintain consistency with the business-focused threshold optimization performed in Task 14.
+
+The model was retrained on the complete training dataset using the preprocessing and feature-engineering pipeline.
+
+### Saved artifacts
+
+- Final pipeline: `models/cancel_pipeline.joblib`
+- Decision threshold: `models/cancel_threshold.json`
+- Selected classification threshold: 0.63
+
+### Pipeline verification
+
+The final pipeline was saved using joblib and successfully reloaded.
+
+| Verification | Result |
+|---|---:|
+| Pipeline training | Successful |
+| Pipeline saved | Successful |
+| Pipeline size | 0.0155 MB |
+| Maximum allowed size | 25 MB |
+| Pipeline reload | Successful |
+| Maximum prediction difference | 0.0 |
+| Feature builder as first pipeline step | Verified |
+| Threshold artifact | Verified |
+
+The maximum prediction difference between the original and reloaded pipeline was 0.0, confirming that the saved pipeline reproduces identical probability predictions.
+
+The final pipeline size is well below the 25 MB limit.
+
+### Conclusion
+
+Task 16 completed successfully. The final cancellation-risk pipeline and its decision-threshold artifact are saved and verified.

@@ -27,6 +27,7 @@ from sklearn.tree import DecisionTreeClassifier, export_text
 import json
 import os
 import shap
+import joblib
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -959,3 +960,100 @@ for order_label, order_index in selected_orders.items():
 
 
 print("\nTASK 15 COMPLETED SUCCESSFULLY")
+
+
+
+# ==========================================
+# TASK 16: FINAL CANCELLATION PIPELINE
+# ==========================================
+
+print("\nTASK 16: FINAL CANCELLATION PIPELINE")
+
+# 1. Create final pipeline
+
+cancel_pipeline = Pipeline([
+    ("feature_builder", features_builder),
+    ("preprocessor", preprocessor),
+    ("classifier", LogisticRegression(
+        class_weight="balanced",
+        max_iter=2000,
+        random_state=42
+    ))
+])
+
+# 2. Fit on complete training data
+
+cancel_pipeline.fit(
+    train.drop(columns=[target]),
+    y_train
+)
+
+print("Final cancellation pipeline trained.")
+
+
+# 3. Save pipeline
+
+os.makedirs("models", exist_ok=True)
+
+pipeline_path = "models/cancel_pipeline.joblib"
+
+joblib.dump(cancel_pipeline, pipeline_path)
+
+print("Pipeline saved:", pipeline_path)
+
+
+# 4. Verify model size
+
+pipeline_size_mb = os.path.getsize(pipeline_path) / (1024 * 1024)
+
+print("Pipeline size (MB):", pipeline_size_mb)
+
+assert pipeline_size_mb < 25, (
+    "Pipeline exceeds the 25 MB size limit."
+)
+
+print("Model size verification passed!")
+
+
+# 5. Reload saved pipeline
+
+loaded_cancel_pipeline = joblib.load(pipeline_path)
+
+print("Saved pipeline loaded successfully.")
+
+
+# 6. Verify predictions after reloading
+
+original_probabilities = cancel_pipeline.predict_proba(
+    test.drop(columns=[target])
+)[:, 1]
+
+loaded_probabilities = loaded_cancel_pipeline.predict_proba(
+    test.drop(columns=[target])
+)[:, 1]
+
+prediction_difference = np.max(
+    np.abs(original_probabilities - loaded_probabilities)
+)
+
+print("Maximum prediction difference:", prediction_difference)
+
+assert prediction_difference < 1e-12
+
+print("Reloaded pipeline prediction verification passed!")
+
+
+# 7. Verify feature builder is the first pipeline step
+
+assert list(cancel_pipeline.named_steps.keys())[0] == "feature_builder"
+
+print("Feature builder first-step verification passed!")
+
+
+# 8. Verify threshold artifact exists
+
+assert os.path.exists("models/cancel_threshold.json")
+
+print("Cancellation threshold artifact verified.")
+
+print("\nTASK 16 COMPLETED SUCCESSFULLY")
