@@ -444,3 +444,37 @@ The segment analysis covered the complete test dataset.
 The row counts reconcile correctly: 2,301 orders with available distance plus 91 orders with missing distance equal the complete test set of 2,392 orders.
 
 **Conclusion:** The final ETA model performs reasonably well overall, but its prediction errors vary by city and delivery distance. Missing distance information is associated with substantially weaker prediction performance and should be treated as an important operational limitation.
+
+
+## Task 8: Final Model Artifact and Verification
+
+### 1. Saving the Final Pipeline
+
+The final ETA prediction pipeline was saved using `joblib` at:
+
+`models/eta_pipeline.joblib`
+
+The saved pipeline includes feature engineering, preprocessing and the selected Ridge Regression model.
+
+### 2. Artifact Verification
+
+The saved model was loaded again using `joblib` and tested on five rows from `data/test.csv`.
+
+| Verification | Result |
+|---|---|
+| Model file | `models/eta_pipeline.joblib` |
+| File size | 0.003228 MB |
+| Maximum permitted size | 25 MB |
+| SHA-256 | `c07830c46f1ee225fd97c13d23031645330fb81a1a5861f319759fb1fd88f3ee` |
+| Model reload | Successful |
+| Five test predictions | Successfully generated |
+
+The artifact is well below the required 25 MB size limit.
+
+### 3. Security Consideration
+
+A model file must never be loaded from an untrusted source. Joblib uses Python serialization, and loading a malicious or untrusted model file can execute arbitrary code.
+
+### 4. Conclusion
+
+The final ETA pipeline was successfully saved, its file size and SHA-256 hash were recorded, and the saved artifact was successfully reloaded and used to generate predictions on five test rows.
