@@ -22,6 +22,8 @@ from imblearn.pipeline import Pipeline as ImbPipeline
 from imblearn.over_sampling import SMOTE
 from xgboost import XGBClassifier
 
+from sklearn.tree import DecisionTreeClassifier, export_text
+
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -467,3 +469,122 @@ print(
 )
 
 print("\nTASK 12 COMPLETED SUCCESSFULLY")
+
+
+# ==========================================
+# TASK 13: DECISION TREE AND PRUNING
+# ==========================================
+
+print("\nTASK 13: DECISION TREE AND PRUNING")
+
+# 1. Unlimited-depth Decision Tree
+
+tree_pipeline = Pipeline([
+    ("feature_builder", features_builder),
+    ("preprocessor", make_preprocessor(None)),
+    ("classifier", DecisionTreeClassifier(
+        criterion="gini",
+        random_state=42
+    ))
+])
+
+tree_pipeline.fit(train.drop(columns=[target]), y_train)
+
+tree_train_probabilities = tree_pipeline.predict_proba(
+    train.drop(columns=[target])
+)[:, 1]
+
+tree_test_probabilities = tree_pipeline.predict_proba(
+    test.drop(columns=[target])
+)[:, 1]
+
+tree_train_pr_auc = average_precision_score(
+    y_train, tree_train_probabilities
+)
+
+tree_test_pr_auc = average_precision_score(
+    y_test, tree_test_probabilities
+)
+
+print("\nUNPRUNED TREE")
+print("Train PR-AUC:", tree_train_pr_auc)
+print("Test PR-AUC:", tree_test_pr_auc)
+print("Train-Test Gap:", tree_train_pr_auc - tree_test_pr_auc)
+
+
+# 2. Pruned Decision Tree
+
+pruned_tree_pipeline = Pipeline([
+    ("feature_builder", features_builder),
+    ("preprocessor", make_preprocessor(None)),
+    ("classifier", DecisionTreeClassifier(
+        criterion="gini",
+        max_depth=5,
+        min_samples_leaf=20,
+        random_state=42
+    ))
+])
+
+pruned_tree_pipeline.fit(train.drop(columns=[target]), y_train)
+
+pruned_train_probabilities = pruned_tree_pipeline.predict_proba(
+    train.drop(columns=[target])
+)[:, 1]
+
+pruned_test_probabilities = pruned_tree_pipeline.predict_proba(
+    test.drop(columns=[target])
+)[:, 1]
+
+pruned_train_pr_auc = average_precision_score(
+    y_train, pruned_train_probabilities
+)
+
+pruned_test_pr_auc = average_precision_score(
+    y_test, pruned_test_probabilities
+)
+
+print("\nPRUNED TREE")
+print("Train PR-AUC:", pruned_train_pr_auc)
+print("Test PR-AUC:", pruned_test_pr_auc)
+print("Train-Test Gap:", pruned_train_pr_auc - pruned_test_pr_auc)
+
+
+# 3. Manually calculate root Gini impurity
+
+positive_ratio = (y_train == 1).mean()
+negative_ratio = (y_train == 0).mean()
+
+manual_gini = 1 - (
+    positive_ratio ** 2 + negative_ratio ** 2
+)
+
+library_gini = pruned_tree_pipeline.named_steps[
+    "classifier"
+].tree_.impurity[0]
+
+print("\nROOT GINI VERIFICATION")
+print("Manual Gini:", manual_gini)
+print("Library Gini:", library_gini)
+print("Difference:", abs(manual_gini - library_gini))
+
+assert abs(manual_gini - library_gini) < 1e-9
+
+print("Gini verification passed!")
+
+
+# 4. Print pruned tree rules
+
+pruned_preprocessor = pruned_tree_pipeline.named_steps["preprocessor"]
+
+feature_names = pruned_preprocessor.get_feature_names_out()
+
+tree_rules = export_text(
+    pruned_tree_pipeline.named_steps["classifier"],
+    feature_names=list(feature_names),
+    max_depth=4
+)
+
+print("\nPRUNED TREE RULES")
+print(tree_rules)
+
+print("\nTASK 13 COMPLETED SUCCESSFULLY")

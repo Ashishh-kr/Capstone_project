@@ -139,3 +139,59 @@ Class-weighted Logistic Regression achieved a much higher mean recall of **0.626
 ### Conclusion
 
 Default Logistic Regression was selected based on the highest mean PR-AUC. Class-weighted Logistic Regression remains a strong alternative because it identifies substantially more cancelled orders. Threshold tuning will be used in Task 14 to select an operating threshold based on the business cost of false negatives and false positives.
+
+## Task 13: Decision Tree, Gini Impurity and Pruning
+
+### Unpruned Decision Tree
+
+An unlimited-depth Decision Tree Classifier using the Gini criterion was trained.
+
+| Metric | Result |
+|---|---:|
+| Training PR-AUC | 1.000000 |
+| Test PR-AUC | 0.070971 |
+| Train-Test Gap | 0.929029 |
+
+The tree achieved perfect training PR-AUC but performed poorly on unseen test data, indicating severe overfitting.
+
+### Pruned Decision Tree
+
+Pruning was performed using:
+
+- `max_depth=5`
+- `min_samples_leaf=20`
+- `criterion="gini"`
+
+| Metric | Result |
+|---|---:|
+| Training PR-AUC | 0.221623 |
+| Test PR-AUC | 0.184163 |
+| Train-Test Gap | 0.037460 |
+
+Pruning substantially reduced the train-test gap from 0.929029 to 0.037460. Test PR-AUC improved from 0.070971 to 0.184163, indicating better generalization.
+
+### Manual Gini Impurity Verification
+
+The root-node Gini impurity was calculated manually:
+
+\[
+Gini=1-(p_0^2+p_1^2)
+\]
+
+| Calculation | Value |
+|---|---:|
+| Manual Gini | 0.12229160957371832 |
+| Library Gini | 0.12229160957371843 |
+| Absolute Difference | 1.11 × 10⁻¹⁶ |
+
+The assertion with tolerance `1e-9` passed successfully.
+
+### Pruned Tree Rules
+
+The pruned tree rules were printed using `export_text` with a maximum display depth of 4.
+
+The tree primarily uses distance, payment mode, order value, weather, and other engineered features to make cancellation predictions. Most displayed leaves predict the majority class, reflecting the imbalanced target distribution.
+
+### Conclusion
+
+The unlimited-depth tree severely overfitted the training data. Pruning improved test PR-AUC and reduced the train-test gap substantially. The pruned tree was therefore preferred over the unlimited-depth tree for this comparison.
