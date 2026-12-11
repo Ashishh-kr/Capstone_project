@@ -256,3 +256,106 @@ The selected threshold and cost assumptions were saved in:
 ### Conclusion
 
 Threshold 0.63 provided a lower business cost on the held-out test set than the default 0.50 threshold. It reduced false positives while increasing false negatives, reflecting the trade-off between unnecessary alerts and missed cancellations.
+
+## Task 15: SHAP Model Explainability
+
+### Model and methodology
+
+A separate XGBoost classifier was trained for tree-based explainability using the training dataset.
+
+SHAP TreeExplainer was used to calculate feature contributions on the test dataset. The explanations use the model's raw output (log-odds/margin) scale.
+
+### Global feature importance
+
+The top five features ranked by mean absolute SHAP value were:
+
+| Rank | Feature | Mean Absolute SHAP |
+|---:|---|---:|
+| 1 | numeric__order_value_inr | 0.593332 |
+| 2 | numeric__distance_km | 0.551904 |
+| 3 | categorical__payment_mode_cod | 0.435268 |
+| 4 | categorical__promo_used_0 | 0.246638 |
+| 5 | numeric__avg_prep_min | 0.233064 |
+
+Order value and delivery distance had the highest average contribution magnitudes.
+
+### Individual order explanations
+
+Three test orders were selected based on predicted cancellation probability.
+
+**Highest-risk order**
+
+- Test row index: 2138
+- Actual cancellation: 1
+- Predicted probability: 0.944994
+- Base value: 0.294228
+- Raw model output: 2.843736
+
+Top contributions:
+
+| Feature | SHAP Value | Direction |
+|---|---:|---|
+| numeric__distance_km | +0.786690 | Increases risk score |
+| categorical__payment_mode_cod | +0.661443 | Increases risk score |
+| numeric__order_value_inr | +0.248336 | Increases risk score |
+
+Distance was the strongest contributor, increasing this order's cancellation score.
+
+**Median-ish-risk order**
+
+- Test row index: 281
+- Actual cancellation: 0
+- Predicted probability: 0.181898
+- Base value: 0.294228
+- Raw model output: -1.503544
+
+Top contributions:
+
+| Feature | SHAP Value | Direction |
+|---|---:|---|
+| numeric__distance_km | -0.875004 | Decreases risk score |
+| numeric__order_value_inr | +0.329895 | Increases risk score |
+| numeric__hour_sin | -0.286902 | Decreases risk score |
+
+Distance was the strongest contributor, decreasing this order's cancellation score.
+
+**Lowest-risk order**
+
+- Test row index: 1940
+- Actual cancellation: 0
+- Predicted probability: 0.002573
+- Base value: 0.294228
+- Raw model output: -5.960229
+
+Top contributions:
+
+| Feature | SHAP Value | Direction |
+|---|---:|---|
+| numeric__distance_km | -1.374650 | Decreases risk score |
+| numeric__order_value_inr | -1.018856 | Decreases risk score |
+| numeric__rating | -1.003507 | Decreases risk score |
+
+Distance was again the strongest contributor, decreasing the order's cancellation score.
+
+### SHAP additivity verification
+
+The following assertion was checked for all three selected orders:
+
+\[
+\text{Base value}+\sum_i SHAP_i
+=\text{Raw model output}
+\]
+
+| Order | Absolute Difference | Verification |
+|---|---:|---|
+| Highest risk | 0.0 | Passed |
+| Median-ish risk | 0.000000477 | Passed |
+| Lowest risk | 0.000000477 | Passed |
+
+All three checks passed the required tolerance of `1e-4`.
+
+### Conclusion
+
+SHAP identified order value, distance, COD payment, promotion status and average preparation time as the five most influential features by mean absolute contribution.
+
+Individual explanations demonstrated how positive and negative feature contributions move the XGBoost raw cancellation score. All additivity checks passed successfully.

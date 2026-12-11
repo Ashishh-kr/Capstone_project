@@ -26,6 +26,7 @@ from sklearn.tree import DecisionTreeClassifier, export_text
 
 import json
 import os
+import shap
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -761,3 +762,200 @@ with open("models/cancel_threshold.json", "w") as file:
 print("\nThreshold saved to models/cancel_threshold.json")
 
 print("\nTASK 14 COMPLETED SUCCESSFULLY")
+
+
+
+# ==========================================
+# TASK 15: SHAP EXPLAINABILITY
+# ==========================================
+
+print("\nTASK 15: SHAP EXPLAINABILITY")
+
+# 1. Train XGBoost separately for SHAP explanations
+
+xgb_shap_model = XGBClassifier(
+    n_estimators=300,
+    max_depth=5,
+    learning_rate=0.05,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    scale_pos_weight=(y_train == 0).sum() / (y_train == 1).sum(),
+    eval_metric="logloss",
+    random_state=42,
+    n_jobs=-1
+)
+
+xgb_shap_pipeline = Pipeline([
+    ("feature_builder", features_builder),
+    ("preprocessor", make_preprocessor(None)),
+    ("classifier", xgb_shap_model)
+])
+
+xgb_shap_pipeline.fit(
+    train.drop(columns=[target]),
+    y_train
+)
+
+print("XGBoost model trained for SHAP.")
+
+
+# 2. Transform test data using fitted preprocessing
+
+x_test_raw = test.drop(columns=[target])
+
+x_test_features = (
+    xgb_shap_pipeline.named_steps["feature_builder"]
+    .transform(x_test_raw)
+)
+
+x_test_transformed = (
+    xgb_shap_pipeline.named_steps["preprocessor"]
+    .transform(x_test_features)
+)
+
+feature_names = (
+    xgb_shap_pipeline.named_steps["preprocessor"]
+    .get_feature_names_out()
+)
+
+
+# 3. Calculate SHAP values
+
+explainer = shap.TreeExplainer(
+    xgb_shap_pipeline.named_steps["classifier"]
+)
+
+shap_values = explainer.shap_values(
+    x_test_transformed
+)
+
+shap_values = np.asarray(shap_values)
+
+# Handle binary classification output shape
+if shap_values.ndim == 3:
+    shap_values = shap_values[:, :, 1]
+
+base_value = float(
+    np.asarray(explainer.expected_value).reshape(-1)[0]
+)
+
+print("SHAP values calculated.")
+
+
+# 4. Global feature importance: Top 5
+
+mean_absolute_shap = np.abs(shap_values).mean(axis=0)
+
+global_importance = pd.DataFrame({
+    "Feature": feature_names,
+    "Mean_Absolute_SHAP": mean_absolute_shap
+})
+
+global_importance = global_importance.sort_values(
+    "Mean_Absolute_SHAP",
+    ascending=False
+)
+
+print("\nTOP 5 GLOBAL FEATURES")
+print(global_importance.head(5).to_string(index=False))
+
+
+# 5. Select three test orders by predicted risk
+
+xgb_shap_probabilities = (
+    xgb_shap_pipeline.predict_proba(x_test_raw)[:, 1]
+)
+
+risk_order = np.argsort(xgb_shap_probabilities)
+
+selected_orders = {
+    "Highest Risk": int(risk_order[-1]),
+    "Median-ish Risk": int(risk_order[len(risk_order) // 2]),
+    "Lowest Risk": int(risk_order[0])
+}
+
+
+# 6. Explain each selected order
+
+xgb_raw_outputs = (
+    xgb_shap_pipeline.named_steps["classifier"].predict(
+        x_test_transformed,
+        output_margin=True
+    )
+)
+
+for order_label, order_index in selected_orders.items():
+
+    print("\n" + "=" * 55)
+    print(order_label)
+    print("=" * 55)
+
+    order_shap = shap_values[order_index]
+
+    order_probability = xgb_shap_probabilities[order_index]
+    raw_output = xgb_raw_outputs[order_index]
+
+    print("Test row index:", order_index)
+    print("Actual cancellation:", int(y_test.iloc[order_index]))
+    print("Predicted cancellation probability:", order_probability)
+    print("Base value:", base_value)
+    print("Raw model output (margin):", raw_output)
+
+    # Top 3 feature contributions
+    top_three_indices = np.argsort(
+        np.abs(order_shap)
+    )[-3:][::-1]
+
+    print("\nTOP 3 FEATURE CONTRIBUTIONS")
+
+    for feature_index in top_three_indices:
+
+        feature_name = feature_names[feature_index]
+        contribution = order_shap[feature_index]
+
+        if contribution > 0:
+            direction = "increases cancellation score"
+        else:
+            direction = "decreases cancellation score"
+
+        print(
+            f"{feature_name}: {contribution:.6f} "
+            f"({direction})"
+        )
+
+    # Plain-language explanation
+    strongest_index = top_three_indices[0]
+    strongest_feature = feature_names[strongest_index]
+    strongest_contribution = order_shap[strongest_index]
+
+    if strongest_contribution > 0:
+        explanation = "increased"
+    else:
+        explanation = "decreased"
+
+    print(
+        f"Explanation: {strongest_feature} had the strongest "
+        f"contribution and {explanation} this order's "
+        f"cancellation score."
+    )
+
+    # 7. SHAP additivity verification
+    reconstructed_output = base_value + np.sum(order_shap)
+
+    difference = abs(
+        reconstructed_output - raw_output
+    )
+
+    print("\nSHAP ADDITIVITY VERIFICATION")
+    print("Base + SHAP contributions:", reconstructed_output)
+    print("Raw model output:", raw_output)
+    print("Absolute difference:", difference)
+
+    assert difference < 1e-4, (
+        f"SHAP additivity failed for {order_label}"
+    )
+
+    print("Additivity verification passed!")
+
+
+print("\nTASK 15 COMPLETED SUCCESSFULLY")
