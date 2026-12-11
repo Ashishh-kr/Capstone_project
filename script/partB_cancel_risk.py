@@ -9,6 +9,11 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 
+from sklearn.preprocessing import OneHotEncoder, FunctionTransformer
+from sklearn.compose import ColumnTransformer
+from sklearn.metrics import confusion_matrix, precision_score, recall_score, f1_score
+from src.features import build_features
+
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -84,3 +89,160 @@ leakage_roc_auc = roc_auc_score(
 print("\nTASK 10: LEAKAGE DEMONSTRATION")
 print("Features used:", leakage_features)
 print("Test ROC-AUC:", leakage_roc_auc)
+
+numeric_features = [
+    "order_value_inr",
+    "distance_km",
+    "hour",
+    "is_peak_hour",
+    "hour_sin",
+    "hour_cos",
+    "restaurant_freq",
+    "distance_rain_interaction",
+    "rating",
+    "avg_prep_min"
+]
+
+categorical_features = [
+    "city",
+    "weather",
+    "payment_mode",
+    "cuisine",
+    "distance_band",
+    "price_tier",
+    "promo_used"
+]
+
+all_features = numeric_features + categorical_features
+
+freq_counts = train["restaurant_id"].value_counts()
+
+
+features_builder = FunctionTransformer(
+    build_features,
+    kw_args={"freq_counts": freq_counts},
+    validate=False
+)
+
+preprocessor = ColumnTransformer(
+    transformers=[
+        (
+            "numeric",
+            Pipeline([
+                ("imputer",SimpleImputer(strategy="median")),
+                ("scaler", StandardScaler())
+            ]),
+            numeric_features
+        ),
+        (
+            "categorical",
+            Pipeline([
+                ("imputer",SimpleImputer(strategy="most_frequent")),
+                ("onehot",OneHotEncoder(
+                    drop="first",
+                    handle_unknown="ignore"
+                ))
+            ]),
+            categorical_features
+        )
+    ]
+)
+
+models = {
+    "Default Logistic Regression" : LogisticRegression(
+        max_iter=2000
+    ),
+    "Class-weighted Logistic Regression" : LogisticRegression(
+        max_iter=2000,
+        class_weight="balanced"
+    )
+}
+
+result = {}
+
+for model_name, classifier in models.items():
+    pipeline = Pipeline([
+        ("feature_builder",features_builder),
+        ("preprocessor",preprocessor),
+        ("classifier", classifier)
+    ])
+    
+    pipeline.fit(train.drop(columns=[target]),y_train)
+    
+    predictions = pipeline.predict(test.drop(columns=[target]))
+    
+    cm = confusion_matrix(y_test, predictions, labels=[0, 1])
+
+    tn, fp, fn, tp = cm.ravel()
+    
+    precision = precision_score(
+        y_test, predictions, zero_division=0
+    )
+    
+    recall = recall_score(
+        y_test, predictions, zero_division=0
+    )
+    f1 = f1_score(
+        y_test, predictions, zero_division=0
+    )
+    
+    manual_precision = tp / (tp + fp) if (tp + fp) else 0
+    manual_recall = tp / (tp + fn) if (tp + fn) else 0
+
+    manual_f1 = (
+        2 * manual_precision * manual_recall /
+        (manual_precision + manual_recall)
+        if (manual_precision + manual_recall) else 0
+    )
+    
+    assert np.isclose(precision, manual_precision)
+    assert np.isclose(recall, manual_recall)
+    assert np.isclose(f1, manual_f1)
+
+    result[model_name] = pipeline
+
+    print(f"\n{'=' * 55}")
+    print(model_name)
+    print("=" * 55)
+
+    print("\nConfusion Matrix:")
+    print(cm)
+
+    print("\nConfusion Matrix Values:")
+    print("TN:", tn)
+    print("FP:", fp)
+    print("FN:", fn)
+    print("TP:", tp)
+
+    print("\nLibrary Metrics:")
+    print("Precision:", precision)
+    print("Recall:", recall)
+    print("F1-score:", f1)
+
+    print("\nManual Metrics:")
+    print("Precision:", manual_precision)
+    print("Recall:", manual_recall)
+    print("F1-score:", manual_f1)
+
+    print("\nManual verification: PASSED")
+
+default_model = result["Default Logistic Regression"]
+
+five_predictions = default_model.predict(
+    test.drop(columns=[target]).iloc[:5]
+)
+
+five_probabilities = default_model.predict_proba(
+    test.drop(columns=[target]).iloc[:5]
+)[:, 1]
+
+five_orders = pd.DataFrame({
+    "Actual Class": y_test.iloc[:5].values,
+    "Predicted Class": five_predictions,
+    "Cancellation Probability": five_probabilities
+})
+
+print("\nFIVE TEST ORDERS: DEFAULT LOGISTIC REGRESSION")
+print(five_orders.to_string(index=False))
+
+print("\nTASK 11 COMPLETED SUCCESSFULLY")
