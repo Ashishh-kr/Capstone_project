@@ -106,3 +106,36 @@ The following predictions are from the default Logistic Regression model.
 ### Observation
 
 The default model achieved very low recall and identified only 4 of the 157 cancelled test orders. Class weighting increased recall to 69.43%, identifying 109 cancelled orders, but also increased false positives to 647. This demonstrates the precision-recall trade-off in imbalanced classification.
+
+## Task 12: Five-Fold Cross-Validation and Model Selection
+
+### Experimental protocol
+
+- Used StratifiedKFold with 5 splits.
+- Enabled shuffling with `random_state=42`.
+- Evaluated all five models using the same cross-validation folds.
+- Compared mean Precision, Recall, F1, PR-AUC and ROC-AUC.
+- Used the standard deviation of PR-AUC to assess variation across folds.
+- Preprocessing and SMOTE were kept inside the cross-validation pipeline to avoid data leakage.
+
+### Cross-validation results
+
+| Model | Mean Precision | Mean Recall | Mean F1 | Mean PR-AUC | PR-AUC Std | Mean ROC-AUC |
+|---|---:|---:|---:|---:|---:|---:|
+| Default Logistic Regression | 0.356667 | 0.009587 | 0.018629 | 0.191425 | 0.022372 | 0.727890 |
+| Class-weighted Logistic Regression | 0.131171 | 0.626197 | 0.216833 | 0.190710 | 0.024097 | 0.725436 |
+| Logistic Regression + SMOTE | 0.130799 | 0.619835 | 0.215988 | 0.187838 | 0.018298 | 0.720148 |
+| Random Forest | 0.328564 | 0.071962 | 0.117715 | 0.179796 | 0.013000 | 0.723665 |
+| XGBoost | 0.185260 | 0.381841 | 0.249337 | 0.170991 | 0.019298 | 0.711866 |
+
+### Model selection
+
+Default Logistic Regression achieved the highest mean PR-AUC of **0.191425** and was selected as the numerical winner.
+
+However, all five models fell within one standard deviation of the winning model's mean PR-AUC. Therefore, the differences are not sufficiently large to claim a clear separation between the models.
+
+Class-weighted Logistic Regression achieved a much higher mean recall of **0.626197**, compared with **0.009587** for the default model. Its mean PR-AUC was also very close to the winner.
+
+### Conclusion
+
+Default Logistic Regression was selected based on the highest mean PR-AUC. Class-weighted Logistic Regression remains a strong alternative because it identifies substantially more cancelled orders. Threshold tuning will be used in Task 14 to select an operating threshold based on the business cost of false negatives and false positives.

@@ -14,6 +14,14 @@ from sklearn.compose import ColumnTransformer
 from sklearn.metrics import confusion_matrix, precision_score, recall_score, f1_score
 from src.features import build_features
 
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import make_scorer
+from imblearn.pipeline import Pipeline as ImbPipeline
+from imblearn.over_sampling import SMOTE
+from xgboost import XGBClassifier
+
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -246,3 +254,216 @@ print("\nFIVE TEST ORDERS: DEFAULT LOGISTIC REGRESSION")
 print(five_orders.to_string(index=False))
 
 print("\nTASK 11 COMPLETED SUCCESSFULLY")
+
+
+
+# ============================================================
+# TASK 12: STRATIFIED 5-FOLD CROSS-VALIDATION
+# ============================================================
+
+# Calculate restaurant frequency separately inside each CV fold
+class FoldFeatureBuilder(BaseEstimator, TransformerMixin):
+
+    def fit(self, X, y=None):
+        self.freq_counts_ = X["restaurant_id"].value_counts().to_dict()
+        return self
+
+    def transform(self, X):
+        return build_features(X, self.freq_counts_)
+
+
+# Same preprocessing design, configurable one-hot drop
+def make_preprocessor(drop_option):
+
+    return ColumnTransformer(
+        transformers=[
+            (
+                "numeric",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("scaler", StandardScaler())
+                ]),
+                numeric_features
+            ),
+            (
+                "categorical",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="most_frequent")),
+                    ("onehot", OneHotEncoder(
+                        drop=drop_option,
+                        handle_unknown="ignore"
+                    ))
+                ]),
+                categorical_features
+            )
+        ]
+    )
+
+
+# Same stratified folds for all five models
+cv = StratifiedKFold(
+    n_splits=5,
+    shuffle=True,
+    random_state=42
+)
+
+# XGBoost positive-class weight
+negative_count = (y_train == 0).sum()
+positive_count = (y_train == 1).sum()
+
+scale_pos_weight = negative_count / positive_count
+
+print("\nXGBOOST scale_pos_weight:", scale_pos_weight)
+
+
+# Model 1: Default Logistic Regression
+default_logistic = Pipeline([
+    ("features", FoldFeatureBuilder()),
+    ("preprocessor", make_preprocessor("first")),
+    ("model", LogisticRegression(max_iter=2000))
+])
+
+
+# Model 2: Class-weighted Logistic Regression
+weighted_logistic = Pipeline([
+    ("features", FoldFeatureBuilder()),
+    ("preprocessor", make_preprocessor("first")),
+    ("model", LogisticRegression(
+        max_iter=2000,
+        class_weight="balanced"
+    ))
+])
+
+
+# Model 3: Logistic Regression with SMOTE
+# SMOTE is applied only to each training fold by ImbPipeline
+smote_logistic = ImbPipeline([
+    ("features", FoldFeatureBuilder()),
+    ("preprocessor", make_preprocessor("first")),
+    ("smote", SMOTE(random_state=42)),
+    ("model", LogisticRegression(max_iter=2000))
+])
+
+
+# Model 4: Random Forest with class weights
+random_forest = Pipeline([
+    ("features", FoldFeatureBuilder()),
+    ("preprocessor", make_preprocessor(None)),
+    ("model", RandomForestClassifier(
+        n_estimators=300,
+        class_weight="balanced",
+        random_state=42,
+        n_jobs=-1
+    ))
+])
+
+
+# Model 5: XGBoost with scale_pos_weight
+xgboost_model = Pipeline([
+    ("features", FoldFeatureBuilder()),
+    ("preprocessor", make_preprocessor(None)),
+    ("model", XGBClassifier(
+        n_estimators=300,
+        max_depth=5,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        scale_pos_weight=scale_pos_weight,
+        eval_metric="logloss",
+        random_state=42,
+        n_jobs=-1
+    ))
+])
+
+
+# Collect all candidate models
+candidate_models = {
+    "Default Logistic Regression": default_logistic,
+    "Class-weighted Logistic Regression": weighted_logistic,
+    "Logistic Regression + SMOTE": smote_logistic,
+    "Random Forest": random_forest,
+    "XGBoost": xgboost_model
+}
+
+
+# Evaluation metrics
+scoring = {
+    "precision": "precision",
+    "recall": "recall",
+    "f1": "f1",
+    "pr_auc": "average_precision",
+    "roc_auc": "roc_auc"
+}
+
+
+# Use training data only for CV
+X_cv = train.drop(columns=[target])
+
+cv_results_list = []
+
+for model_name, model in candidate_models.items():
+
+    print(f"\nEvaluating: {model_name}")
+
+    scores = cross_validate(
+        model,
+        X_cv,
+        y_train,
+        cv=cv,
+        scoring=scoring,
+        n_jobs=1,
+        return_train_score=False,
+        error_score="raise"
+    )
+
+    cv_results_list.append({
+        "Model": model_name,
+        "Mean Precision": scores["test_precision"].mean(),
+        "Mean Recall": scores["test_recall"].mean(),
+        "Mean F1": scores["test_f1"].mean(),
+        "Mean PR-AUC": scores["test_pr_auc"].mean(),
+        "PR-AUC Std": scores["test_pr_auc"].std(),
+        "Mean ROC-AUC": scores["test_roc_auc"].mean()
+    })
+
+    print("Mean PR-AUC:", scores["test_pr_auc"].mean())
+    print("PR-AUC Std:", scores["test_pr_auc"].std())
+
+
+# Create and sort comparison table
+cv_results_df = pd.DataFrame(cv_results_list)
+
+cv_results_df = cv_results_df.sort_values(
+    "Mean PR-AUC",
+    ascending=False
+).reset_index(drop=True)
+
+
+print("\nTASK 12: FIVE-FOLD CROSS-VALIDATION RESULTS")
+print(cv_results_df.to_string(index=False))
+
+
+# Select best model using mean PR-AUC
+best_model_name = cv_results_df.iloc[0]["Model"]
+
+best_pr_auc = cv_results_df.iloc[0]["Mean PR-AUC"]
+best_std = cv_results_df.iloc[0]["PR-AUC Std"]
+
+print("\nBEST MODEL BY MEAN PR-AUC:", best_model_name)
+print("Best mean PR-AUC:", best_pr_auc)
+print("Best model PR-AUC standard deviation:", best_std)
+
+
+# Identify models within one fold standard deviation of the best
+near_ties = cv_results_df[
+    (best_pr_auc - cv_results_df["Mean PR-AUC"]) < best_std
+]
+
+print("\nMODELS WITHIN ONE BEST-MODEL FOLD STD:")
+print(
+    near_ties[
+        ["Model", "Mean PR-AUC", "PR-AUC Std"]
+    ].to_string(index=False)
+)
+
+print("\nTASK 12 COMPLETED SUCCESSFULLY")
