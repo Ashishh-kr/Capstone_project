@@ -24,6 +24,8 @@ from xgboost import XGBClassifier
 
 from sklearn.tree import DecisionTreeClassifier, export_text
 
+import json
+import os
 
 #TASK 9
 train = pd.read_csv("data/train.csv")
@@ -588,3 +590,174 @@ print("\nPRUNED TREE RULES")
 print(tree_rules)
 
 print("\nTASK 13 COMPLETED SUCCESSFULLY")
+
+
+
+# ==========================================
+# TASK 14: THRESHOLD TUNING
+# ==========================================
+
+print("\nTASK 14: THRESHOLD TUNING")
+
+# 1. Select class-weighted Logistic Regression
+selected_model = result["Class-weighted Logistic Regression"]
+
+# 2. Generate Out-of-Fold probabilities
+oof_probabilities = np.zeros(len(y_train))
+
+for train_indices, valid_indices in cv.split(
+    train.drop(columns=[target]), y_train
+):
+    fold_train = train.iloc[train_indices]
+    fold_valid = train.iloc[valid_indices]
+
+    fold_y_train = y_train.iloc[train_indices]
+
+    fold_model = Pipeline([
+        ("feature_builder", features_builder),
+        ("preprocessor", preprocessor),
+        ("classifier", LogisticRegression(
+            class_weight="balanced",
+            max_iter=2000,
+            random_state=42
+        ))
+    ])
+
+    fold_model.fit(
+        fold_train.drop(columns=[target]),
+        fold_y_train
+    )
+
+    oof_probabilities[valid_indices] = (
+        fold_model.predict_proba(
+            fold_valid.drop(columns=[target])
+        )[:, 1]
+    )
+
+print("OOF probabilities generated:", len(oof_probabilities))
+
+
+# 3. Evaluate thresholds from 0.05 to 0.95
+threshold_results = []
+
+for threshold in np.arange(0.05, 0.951, 0.01):
+
+    oof_predictions = (
+        oof_probabilities >= threshold
+    ).astype(int)
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_train,
+        oof_predictions,
+        labels=[0, 1]
+    ).ravel()
+
+    cost_per_1000 = (
+        (120 * fn + 15 * fp) / len(y_train)
+    ) * 1000
+
+    threshold_results.append({
+        "threshold": round(threshold, 2),
+        "cost_per_1000": cost_per_1000,
+        "precision": precision_score(
+            y_train, oof_predictions, zero_division=0
+        ),
+        "recall": recall_score(
+            y_train, oof_predictions, zero_division=0
+        ),
+        "TN": tn,
+        "FP": fp,
+        "FN": fn,
+        "TP": tp
+    })
+
+
+threshold_results_df = pd.DataFrame(threshold_results)
+
+best_threshold_row = threshold_results_df.loc[
+    threshold_results_df["cost_per_1000"].idxmin()
+]
+
+best_threshold = float(best_threshold_row["threshold"])
+
+print("\nBEST THRESHOLD")
+print(best_threshold_row)
+
+
+# 4. Fit selected model on complete training data
+selected_model.fit(
+    train.drop(columns=[target]),
+    y_train
+)
+
+# 5. Evaluate default threshold and tuned threshold on test data
+test_probabilities = selected_model.predict_proba(
+    test.drop(columns=[target])
+)[:, 1]
+
+default_predictions = (
+    test_probabilities >= 0.50
+).astype(int)
+
+tuned_predictions = (
+    test_probabilities >= best_threshold
+).astype(int)
+
+
+def calculate_business_cost(actual, predicted):
+
+    tn, fp, fn, tp = confusion_matrix(
+        actual,
+        predicted,
+        labels=[0, 1]
+    ).ravel()
+
+    cost = (
+        (120 * fn + 15 * fp) / len(actual)
+    ) * 1000
+
+    return {
+        "TN": tn,
+        "FP": fp,
+        "FN": fn,
+        "TP": tp,
+        "cost_per_1000": cost,
+        "precision": precision_score(
+            actual, predicted, zero_division=0
+        ),
+        "recall": recall_score(
+            actual, predicted, zero_division=0
+        )
+    }
+
+
+default_test_results = calculate_business_cost(
+    y_test, default_predictions
+)
+
+tuned_test_results = calculate_business_cost(
+    y_test, tuned_predictions
+)
+
+print("\nDEFAULT THRESHOLD (0.50)")
+print(default_test_results)
+
+print("\nTUNED THRESHOLD")
+print("Threshold:", best_threshold)
+print(tuned_test_results)
+
+
+# 6. Save selected threshold
+os.makedirs("models", exist_ok=True)
+
+with open("models/cancel_threshold.json", "w") as file:
+    json.dump({
+        "selected_model": "Class-weighted Logistic Regression",
+        "threshold": best_threshold,
+        "false_negative_cost": 120,
+        "false_positive_cost": 15
+    }, file, indent=4)
+
+print("\nThreshold saved to models/cancel_threshold.json")
+
+print("\nTASK 14 COMPLETED SUCCESSFULLY")

@@ -195,3 +195,64 @@ The tree primarily uses distance, payment mode, order value, weather, and other 
 ### Conclusion
 
 The unlimited-depth tree severely overfitted the training data. Pruning improved test PR-AUC and reduced the train-test gap substantially. The pruned tree was therefore preferred over the unlimited-depth tree for this comparison.
+
+## Task 14: Decision Threshold Tuning and Business Cost Optimization
+
+### Threshold selection protocol
+
+- Selected Class-weighted Logistic Regression based on its high recall and near-best mean PR-AUC in Task 12.
+- Generated out-of-fold (OOF) probabilities for all 9,568 training orders using stratified five-fold cross-validation.
+- Evaluated thresholds from 0.05 to 0.95 in increments of 0.01.
+- Selected the threshold minimizing the specified business cost.
+
+### Business cost function
+
+- False Negative cost: ₹120
+- False Positive cost: ₹15
+
+Cost per 1,000 orders:
+
+\[
+\frac{120FN+15FP}{N}\times1000
+\]
+
+### Optimal threshold
+
+The minimum OOF validation cost was obtained at a threshold of **0.63**.
+
+| Metric | OOF Result |
+|---|---:|
+| Selected Threshold | 0.63 |
+| Cost per 1,000 | ₹6,396.32 |
+| Precision | 0.176248 |
+| Recall | 0.445687 |
+| TN | 7638 |
+| FP | 1304 |
+| FN | 347 |
+| TP | 279 |
+
+### Test-set comparison
+
+| Metric | Default Threshold (0.50) | Tuned Threshold (0.63) |
+|---|---:|---:|
+| TN | 1588 | 1889 |
+| FP | 647 | 346 |
+| FN | 48 | 78 |
+| TP | 109 | 79 |
+| Precision | 0.144180 | 0.185882 |
+| Recall | 0.694268 | 0.503185 |
+| Cost per 1,000 | ₹6,465.30 | ₹6,082.78 |
+
+The tuned threshold reduced test-set business cost by approximately **5.92%** compared with the default threshold.
+
+The threshold was selected using OOF training probabilities, not test data. The test set was used only for final evaluation.
+
+### Saved artifact
+
+The selected threshold and cost assumptions were saved in:
+
+`models/cancel_threshold.json`
+
+### Conclusion
+
+Threshold 0.63 provided a lower business cost on the held-out test set than the default 0.50 threshold. It reduced false positives while increasing false negatives, reflecting the trade-off between unnecessary alerts and missed cancellations.
