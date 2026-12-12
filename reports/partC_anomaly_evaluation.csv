@@ -1,0 +1,4 @@
+Method,Anomalies Detected,Precision,Recall,F1 Score
+Z-Score,120,1.0,1.0,1.0
+IQR,156,0.7692307692307693,1.0,0.8695652173913043
+Isolation Forest,120,0.975,0.975,0.975

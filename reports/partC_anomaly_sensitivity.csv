@@ -1,0 +1,4 @@
+Contamination,Anomalies Detected,Precision,Recall,F1 Score
+0.005,60,1.0,0.5,0.6666666666666666
+0.01,120,0.975,0.975,0.975
+0.02,240,0.5,1.0,0.6666666666666666
